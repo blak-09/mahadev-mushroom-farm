@@ -1,0 +1,392 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { farmHandlers } from "../lib/handlers";
+import {
+  activeActor,
+  Actor,
+  guardAdjustment,
+  configured,
+  origin,
+  trusted,
+  maxBytes,
+} from "../lib/security";
+import { validateTables, tables } from "../lib/backup";
+import { models, defaults } from "../lib/farm";
+import { readFileSync } from "node:fs";
+import Excel from "exceljs";
+
+// In-memory principals only. No account, login, token, db.mjs or network.
+const base = "http://127.0.0.1:3000";
+const principal = (role: Actor["role"]): Actor => ({
+  id: "synthetic-" + role,
+  name: "Test " + role,
+  role,
+});
+const viewer = principal("Viewer"),
+  staff = principal("Accountant"),
+  admin = principal("Administrator");
+const sample = {
+  key: "sales",
+  title: "Synthetic sales",
+  from: "2026-01-02",
+  to: "2026-01-02",
+  cols: ["Item", "Qty. (Kg)"],
+  rows: [["Synthetic item", "3"]],
+  totals: ["Total", "3"],
+};
+function fixture(who: Actor | null) {
+  const writes: string[] = [];
+  const published = {
+    id: "approved",
+    title: sample.title,
+    createdAt: new Date(0),
+  };
+  const fake: any = {
+    $transaction: async (fn: any) => fn(fake),
+    $queryRaw: async () => [],
+    settings: {
+      findUnique: async ({ where }: any) =>
+        where.id === "farm" ? null : { value: { rows: ["private draft"] } },
+      upsert: async () => writes.push("draft"),
+    },
+    auditLog: {
+      findFirst: async () => null,
+      findMany: async () => [{ action: "synthetic audit" }],
+      create: async ({ data }: any) => {
+        writes.push(data.action);
+        return { id: 1 };
+      },
+    },
+    user: {
+      findUnique: async () => ({ ...who, active: true }),
+      findMany: async () => [{ name: "synthetic user" }],
+    },
+    workbook: {
+      findMany: async () => [],
+      findUniqueOrThrow: async () => ({ name: "synthetic workbook" }),
+    },
+    attachment: {
+      findUniqueOrThrow: async () => ({
+        name: "synthetic.txt",
+        data: Buffer.from("fixture"),
+      }),
+    },
+    report: {
+      findMany: async ({ where }: any) =>
+        where?.lockKey ? [published] : [published, { title: "private draft" }],
+      findUnique: async ({ where }: any) => ({
+        lockKey: where.id === "approved" ? "sales:2026-01-02" : null,
+        content: { table: sample, style: defaults },
+      }),
+    },
+  };
+  for (const m of Object.values(models))
+    fake[m] = { findMany: async () => [], upsert: async () => writes.push(m) };
+  const call = farmHandlers(
+    fake,
+    async () => who,
+    () => {
+      throw Error("Password creation forbidden in tests");
+    },
+  );
+  async function send(query = "", body?: any, site = base) {
+    const headers = {
+      host: "127.0.0.1:3000",
+      origin: site,
+      "content-type": "application/json",
+    };
+    return call(
+      new Request(base + "/api/farm" + query, {
+        headers,
+        method: body ? "POST" : "GET",
+        body: body ? JSON.stringify(body) : undefined,
+      }),
+    );
+  }
+  return { send, writes, fake };
+}
+test("missing configuration and anonymous access fail closed", async () => {
+  assert.equal(configured({} as any), false);
+  assert.equal(origin({ VERCEL: "1" } as any), null);
+  assert.equal(origin({ VERCEL: "1", AUTH_URL: base } as any), null);
+  const { send, writes } = fixture(null);
+  for (const q of [
+    "",
+    "?backup",
+    "?book&id=x",
+    "?attachment&id=x",
+    "?version&id=x",
+    "?draft=x",
+  ])
+    assert.equal((await send(q)).status, 401);
+  for (const action of ["user", "restore", "save", "pdf", "excel"])
+    assert.equal((await send("", { action })).status, 401);
+  assert.deepEqual(writes, []);
+});
+test("no automatic administrator bootstrap in authentication or UI", () => {
+  const auth = readFileSync("auth.ts", "utf8");
+  assert.doesNotMatch(auth, /user\s*\.\s*(create|upsert|count)\s*\(/);
+  assert.match(auth, /["']setup["'] in c/);
+  assert.doesNotMatch(
+    readFileSync("app/login.tsx", "utf8"),
+    /setup|Create administrator/,
+  );
+});
+test("disabled, changed, missing and unrecognized principals rejected", () => {
+  const updatedAt = new Date(0),
+    v = updatedAt.toISOString(),
+    r = { ...staff, active: true, updatedAt };
+  assert.deepEqual(activeActor(staff.id, v, r), staff);
+  for (const item of [
+    null,
+    { ...r, active: false },
+    { ...r, role: "Other" },
+    { ...r, updatedAt: new Date(1) },
+  ])
+    assert.equal(activeActor(staff.id, v, item), null);
+  assert.equal(activeActor("other", v, r), null);
+  assert.equal(activeActor(staff.id, undefined, r), null);
+});
+test("viewer sees finalized metadata only and can download a finalized spreadsheet", async () => {
+  const { send, writes } = fixture(viewer);
+  const index = await send();
+  assert.equal(index.status, 200);
+  assert.match(index.headers.get("cache-control")!, /no-store/);
+  const a = await index.json();
+  assert.deepEqual(Object.keys(a).sort(), ["history", "user"]);
+  assert.equal(a.history.length, 1);
+  const excel = await send("", { action: "excel", id: "approved" });
+  assert.equal(excel.status, 200);
+  const book = new Excel.Workbook();
+  await book.xlsx.load(Buffer.from(await excel.arrayBuffer()) as any);
+  assert.equal(book.worksheets[0].getCell("A3").value, "Synthetic item");
+  assert.deepEqual(writes, ["excel"]);
+});
+test("viewer cannot access raw, unapproved or privileged resources", async () => {
+  const { send, writes } = fixture(viewer);
+  for (const q of [
+    "?audit&id=1",
+    "?backup",
+    "?book&id=x",
+    "?attachment&id=x",
+    "?version&id=x",
+    "?draft=draft:synthetic-Viewer:x",
+  ])
+    assert.equal((await send(q)).status, 403);
+  for (const action of [
+    "save",
+    "user",
+    "restore",
+    "settings",
+    "draft",
+    "finalize",
+    "reopen",
+    "attachment",
+    "book",
+    "import",
+    "delete",
+    "pdf",
+    "excel",
+  ])
+    assert.equal((await send("", { action })).status, 403);
+  for (const x of [
+    { id: "not-approved" },
+    { id: "approved", book: "other" },
+    { id: "approved", collection: "Sales" },
+  ])
+    assert.equal((await send("", { action: "excel", ...x })).status, 403);
+  assert.deepEqual(writes, []);
+});
+test("accountant can read and save operational rows, cannot administer, read other drafts or restore", async () => {
+  const { send, writes } = fixture(staff);
+  const a = await (await send()).json();
+  assert.ok(a.data.sales);
+  assert.deepEqual(a.users, []);
+  assert.deepEqual(a.logs, []);
+  assert.equal((await send("?attachment&id=sample")).status, 200);
+  assert.equal((await send("?draft=draft:someone:rooms")).status, 403);
+  assert.equal((await send("?audit&id=1")).status, 403);
+  assert.equal((await send("?backup")).status, 403);
+  for (const action of ["settings", "user", "restore", "reopen"])
+    assert.equal((await send("", { action })).status, 403);
+  assert.equal(
+    (await send("", { action: "draft", key: "draft:someone:rooms" })).status,
+    403,
+  );
+  const body = {
+    action: "save",
+    revision: 0,
+    k: "rooms",
+    rows: [
+      {
+        id: "00000000-0000-4000-8000-000000000001",
+        name: "Synthetic",
+        status: "Available",
+      },
+    ],
+  };
+  assert.equal((await send("", body)).status, 200);
+  assert.deepEqual(writes, ["room", "save"]);
+});
+test("administrator can read audit and user metadata, save preferences, and cannot alter own role", async () => {
+  const { send, writes } = fixture(admin);
+  const a = await (await send()).json();
+  assert.equal(a.users.length, 1);
+  assert.equal(a.logs.length, 1);
+  assert.equal(
+    (await send("", { action: "settings", revision: 0, value: defaults }))
+      .status,
+    200,
+  );
+  assert.equal(
+    (
+      await send("", {
+        action: "user",
+        id: admin.id,
+        role: "Viewer",
+        revision: 0,
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual(writes, ["draft", "settings"]);
+});
+test("origin, host, media type and streamed payload limits enforced before writing", async () => {
+  const { send, writes } = fixture(staff);
+  for (const site of [
+    "https://127.0.0.1:3000",
+    "https://example.invalid",
+    "null",
+  ])
+    assert.equal((await send("", { action: "save" }, site)).status, 403);
+  assert.equal(
+    trusted(new Request(base, { headers: { host: "other.invalid" } })),
+    false,
+  );
+  const response = await send("", {
+    action: "save",
+    value: "x".repeat(maxBytes),
+  });
+  assert.equal(response.status, 413);
+  const bare = farmHandlers(
+    {} as any,
+    async () => staff,
+    () => {
+      throw Error();
+    },
+  );
+  assert.equal(
+    (
+      await bare(
+        new Request(base, {
+          method: "POST",
+          headers: { host: "127.0.0.1:3000", origin: base },
+          body: "x",
+        }),
+      )
+    ).status,
+    415,
+  );
+  assert.deepEqual(writes, []);
+});
+test("stock and account corrections protected on create, edit and deletion", () => {
+  const adj = { movement: "Adjustment +", notes: "Synthetic" };
+  for (const k of ["stock", "accounts"]) {
+    assert.throws(() => guardAdjustment(staff, k, null, adj, false));
+    assert.throws(() =>
+      guardAdjustment(staff, k, adj, { movement: "Opening" }, false),
+    );
+    assert.throws(() => guardAdjustment(staff, k, adj, {}, true));
+    assert.doesNotThrow(() => guardAdjustment(admin, k, null, adj, false));
+  }
+});
+test("backup table allowlist, key absence and denied restore leave data intact", async () => {
+  const blank = Object.fromEntries(tables.map((x) => [x, []]));
+  assert.doesNotThrow(() => validateTables(blank));
+  assert.throws(() => validateTables({ ...blank, user: [] }));
+  assert.throws(() =>
+    validateTables({ ...blank, settings: [{ id: "auth:global" }] }),
+  );
+  assert.throws(() => validateTables({}));
+  const { send, writes } = fixture(admin);
+  assert.equal((await send("?backup")).status, 503);
+  assert.equal(
+    (await send("", { action: "restore", revision: 0, backup: {} })).status,
+    503,
+  );
+  assert.deepEqual(writes, []);
+});
+test("actual route modules deny unconfigured requests without a database connection", async () => {
+  const farm = await import("../app/api/farm/route");
+  const login = await import("../app/api/auth/[...nextauth]/route");
+  const req = new Request(base + "/api/farm", {
+    headers: { host: "127.0.0.1:3000" },
+  });
+  assert.equal((await farm.GET(req)).status, 401);
+  assert.equal((await login.GET(req as any)).status, 503);
+});
+test("revocation between a request and its transaction prevents writes", async () => {
+  const { send, fake, writes } = fixture(staff);
+  fake.user.findUnique = async () => ({ ...staff, active: false });
+  assert.equal(
+    (await send("", { action: "save", k: "rooms", revision: 0, rows: [] }))
+      .status,
+    403,
+  );
+  assert.deepEqual(writes, []);
+});
+test("attachment type mismatch and oversized result are rejected", async () => {
+  const { send, fake, writes } = fixture(staff);
+  assert.equal(
+    (
+      await send("", {
+        action: "attachment",
+        file: { name: "example.pdf", content: "iVBORw0KGgo=" },
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual(writes, []);
+  fake.attachment.findUniqueOrThrow = async () => ({
+    name: "synthetic.pdf",
+    data: Buffer.alloc(maxBytes + 1),
+  });
+  assert.equal((await send("?attachment&id=sample")).status, 413);
+});
+test("hosted restore is denied before opening a transaction", async () => {
+  const previous = process.env.VERCEL;
+  try {
+    process.env.VERCEL = "1";
+    const db: any = {};
+    const handler = farmHandlers(
+      db,
+      async () => admin,
+      () => {
+        throw Error();
+      },
+    );
+    const saved = process.env.AUTH_URL;
+    try {
+      process.env.AUTH_URL = "https://synthetic.invalid";
+      const r = await handler(
+        new Request("https://synthetic.invalid/api/farm", {
+          method: "POST",
+          headers: {
+            host: "synthetic.invalid",
+            origin: "https://synthetic.invalid",
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ action: "restore" }),
+        }),
+      );
+      assert.equal(r.status, 403);
+      assert.match(await r.text(), /offline review/);
+    } finally {
+      if (saved === undefined) delete process.env.AUTH_URL;
+      else process.env.AUTH_URL = saved;
+    }
+  } finally {
+    if (previous === undefined) delete process.env.VERCEL;
+    else process.env.VERCEL = previous;
+  }
+});

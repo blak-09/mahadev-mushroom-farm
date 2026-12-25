@@ -1,0 +1,263 @@
+import ExcelJS from "exceljs";
+import PDF from "pdfkit";
+import { Table } from "./reports";
+import { Row, fmt, known, check } from "./farm";
+function color(t: Table, c: Row, i: number, j: number) {
+  if (!i) return t.key === "csr" ? "#bbdefb" : c.heading;
+  if (i === 1) return t.key === "csr" ? "#f9d9bd" : c.header;
+  if (i === t.rows.length + 2)
+    return t.cols[j].startsWith("No.")
+      ? "#94caff"
+      : t.cols[j].startsWith("Qty")
+        ? "#ffed55"
+        : c.total;
+  if (
+    t.key === "csr" &&
+    ["Nil", "0"].includes(t.rows[i - 2][t.cols.indexOf("Gross Wt.")])
+  )
+    return "#fff275";
+  return "#ffffff";
+}
+export async function pdf(t: Table, c: Row) {
+  const doc = new PDF({
+    size: c.paper,
+    layout: c.orientation === "Landscape" ? "landscape" : "portrait",
+    margin: 0,
+    bufferPages: true,
+  });
+  const chunks: Buffer[] = [];
+  const done = new Promise<Buffer>((resolve, reject) => {
+    doc.on("data", (b) => chunks.push(b));
+    doc.on("end", () => resolve(Buffer.concat(chunks)));
+    doc.on("error", reject);
+  });
+  const w = doc.page.width - 48,
+    h = doc.page.height - 36;
+  const sizes =
+    t.widths ||
+    t.cols.map((x) =>
+      /Packing|Description|Notes|Item|Party|Particulars/.test(x) ? 1.6 : 1,
+    );
+  const widths = sizes.map((n) => (w * n) / sizes.reduce((a, b) => a + b, 0));
+  let y = 0;
+  const fs = Math.max(6, Math.min(+c.font, w / t.cols.length / 7));
+  function row(a: string[], i: number) {
+    const widthsUsed = i ? widths : [w];
+    doc
+      .font(i < 2 || i === t.rows.length + 2 ? "Helvetica-Bold" : "Helvetica")
+      .fontSize(i ? fs : 12);
+    const height = Math.max(
+      21,
+      ...widthsUsed.map(
+        (v, j) => doc.heightOfString(a[j] || "", { width: v - 6 }) + 9,
+      ),
+    );
+    check(height < h - 160, "Cell text too long for this paper size");
+    if (y + height > h) {
+      doc.addPage();
+      head();
+      doc
+        .font(i === t.rows.length + 2 ? "Helvetica-Bold" : "Helvetica")
+        .fontSize(fs);
+    }
+    let x = 24;
+    widthsUsed.forEach((v, j) => {
+      doc
+        .rect(x, y, v, height)
+        .lineWidth(0.5)
+        .fillAndStroke(color(t, c, i, j), "#232821");
+      doc.fillColor("#111111").text(a[j] || "", x + 3, y + 4, {
+        width: v - 6,
+        align: i < 2 ? "center" : known(a[j]) ? "right" : "left",
+      });
+      x += v;
+    });
+    y += height;
+  }
+  function head() {
+    doc.image("public/logo.png", 24, 14, { width: 42 });
+    doc
+      .font("Helvetica-Bold")
+      .fontSize(14)
+      .fillColor("#174826")
+      .text(c.company, 74, 18, { width: w - 58 });
+    doc
+      .font("Helvetica")
+      .fontSize(9)
+      .text(
+        [c.address, c.contact, fmt(t.from) + " to " + fmt(t.to)]
+          .filter(Boolean)
+          .join("   |   "),
+        74,
+        39,
+        { width: w - 58 },
+      );
+    y = 64;
+    row([t.title], 0);
+    row(t.cols, 1);
+  }
+  head();
+  t.rows.forEach((r, i) => row(r, i + 2));
+  if (t.totals.length && c.summary !== "No") row(t.totals, t.rows.length + 2);
+  if (c.signature === "Yes") {
+    if (y + 48 > h) {
+      doc.addPage();
+      head();
+    }
+    doc
+      .fontSize(9)
+      .text("Prepared by ____________________", 24, y + 32)
+      .text("Approved by ____________________", w - 145, y + 32);
+  }
+  const pages = doc.bufferedPageRange().count;
+  for (let i = 0; i < pages; i++) {
+    doc.switchToPage(i);
+    doc.fontSize(8).text("Page " + (i + 1) + " / " + pages, 24, h + 12, {
+      width: w,
+      align: "right",
+    });
+  }
+  doc.end();
+  return { buffer: await done, pages };
+}
+export function excelTable(
+  b: ExcelJS.Workbook,
+  t: Table,
+  c: Row,
+  name = t.title,
+) {
+  const s = b.addWorksheet(name.replace(/[\\/:*?\[\]]/g, " ").slice(0, 31), {
+    views: [{ state: "frozen", ySplit: 2 }],
+    pageSetup: {
+      orientation: "landscape",
+      fitToPage: true,
+      fitToWidth: 1,
+      fitToHeight: 0,
+      printTitlesRow: "1:2",
+    },
+  });
+  s.mergeCells(1, 1, 1, t.cols.length);
+  const border = { style: "thin" as const };
+  const lines = [
+    [t.title],
+    t.cols,
+    ...t.rows,
+    ...(t.totals.length ? [t.totals] : []),
+  ];
+  lines.forEach((a, i) => {
+    const row = s.getRow(i + 1);
+    row.height = i === 0 ? 28 : 34;
+    a.forEach((val, j) => {
+      const col = s.getColumn(j + 1),
+        cell = row.getCell(j + 1);
+      col.width =
+        t.widths?.[j] ||
+        (/Packing|Description|Party|Item/.test(t.cols[j]) ? 30 : 19);
+      const numeric =
+        i > 1 &&
+        known(val) &&
+        /Qty|Rate|Amount|Wt\.|Wastage|Amt\.|Total|Received|Paid|Pending|Quantity|Boxes|Balance|Debit|Credit|kg|Rs/.test(
+          t.cols[j],
+        );
+      cell.value = numeric ? +val : val;
+      if (numeric) cell.numFmt = "#,##0.00#";
+      if (
+        t.key === "sales" &&
+        i > 1 &&
+        i <= t.rows.length + 1 &&
+        t.cols[j] === "Amount (Rs)"
+      )
+        cell.value = {
+          formula:
+            "ROUND(" +
+            row.getCell(j - 1).address +
+            "*" +
+            row.getCell(j).address +
+            ",2)",
+          result: +val,
+        };
+      if (
+        t.key === "sales" &&
+        t.rows.length &&
+        i === t.rows.length + 2 &&
+        numeric &&
+        !t.cols[j].includes("Boxes")
+      )
+        cell.value = {
+          formula: "SUM(" + col.letter + "3:" + col.letter + i + ")",
+          result: +val,
+        };
+      cell.font = {
+        name: "Calibri",
+        size: i ? 11 : 14,
+        bold: i < 2 || i === t.rows.length + 2,
+      };
+      cell.fill = {
+        type: "pattern",
+        pattern: "solid",
+        fgColor: { argb: "FF" + color(t, c, i, j).slice(1) },
+      };
+      cell.alignment = {
+        vertical: "middle",
+        horizontal: i < 2 ? "center" : numeric ? "right" : "left",
+        wrapText: true,
+      };
+      cell.border = {
+        top: border,
+        bottom: border,
+        left: border,
+        right: border,
+      };
+    });
+  });
+}
+export function excelBook(b: ExcelJS.Workbook, snap: any) {
+  for (const id of snap.sheetOrder || []) {
+    const sheet = snap.sheets[id],
+      s = b.addWorksheet(sheet.name);
+    if (sheet.tabColor)
+      s.properties.tabColor = { argb: "FF" + sheet.tabColor.replace("#", "") };
+    for (const [i, cols] of Object.entries<any>(sheet.cellData || {}))
+      for (const [j, x] of Object.entries<any>(cols)) {
+        const cell = s.getCell(+i + 1, +j + 1);
+        cell.value = x.f
+          ? { formula: x.f.replace(/^=/, ""), result: x.v }
+          : x.v;
+        const st = typeof x.s === "string" ? snap.styles[x.s] : x.s;
+        if (st) {
+          cell.font = {
+            bold: !!st.bl,
+            italic: !!st.it,
+            name: st.ff,
+            size: st.fs,
+            color: st.cl?.rgb ? { argb: st.cl.rgb.slice(1) } : undefined,
+          };
+          if (st.bg?.rgb)
+            cell.fill = {
+              pattern: "solid",
+              type: "pattern",
+              fgColor: { argb: st.bg.rgb.slice(1) },
+            };
+          if (st.n?.pattern) cell.numFmt = st.n.pattern;
+          cell.alignment = {
+            horizontal: ([undefined, "left", "center", "right"] as const)[
+              Number(st.ht)
+            ],
+            wrapText: st.tb === 3,
+          };
+        }
+      }
+    for (const [i, x] of Object.entries<any>(sheet.columnData || {}))
+      if (x.w) s.getColumn(+i + 1).width = x.w / 7;
+    for (const [i, x] of Object.entries<any>(sheet.rowData || {}))
+      if (x.h) s.getRow(+i + 1).height = x.h * 0.75;
+    for (const m of sheet.mergeData || [])
+      s.mergeCells(
+        m.startRow + 1,
+        m.startColumn + 1,
+        m.endRow + 1,
+        m.endColumn + 1,
+      );
+  }
+  check(b.worksheets.length, "Save workbook before export");
+}

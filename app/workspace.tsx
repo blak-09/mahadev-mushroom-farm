@@ -1,0 +1,716 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import { completePages } from "./load-pages";
+import { signOut } from "next-auth/react";
+import {
+  LayoutDashboard,
+  PanelLeft,
+  Search,
+  Sun,
+  Moon,
+  Bell,
+  LogOut,
+  FileSpreadsheet,
+  Sprout,
+  Wallet,
+  ChartNoAxesCombined,
+  Settings,
+  ChevronDown,
+  Plus,
+  FileText,
+  CalendarDays,
+  Download,
+  Printer,
+  X,
+  RefreshCw,
+  Check,
+  ArrowRight,
+  Table2,
+} from "lucide-react";
+import {
+  Row,
+  names,
+  models,
+  range,
+  fmt,
+  today,
+  enrich,
+  inventory,
+  sum,
+  known,
+} from "../lib/farm";
+import { metrics } from "../lib/reports";
+import { Context, post, saveUrl, useFarm } from "./context";
+import Dashboard from "./dashboard";
+import { Grid, TableView } from "./grid";
+import { Books, ImportSheet, Admin, Generator } from "./tools";
+const titles: Row = {
+  ...names,
+  home: "Dashboard",
+  books: "All Workbooks",
+  generate: "Generate Report",
+  history: "Report History",
+  settings: "Settings",
+  templates: "Report Templates",
+  backup: "Backup & Restore",
+  logs: "Activity Logs",
+  users: "User Management",
+  import: "Excel Import",
+  export: "Excel Export",
+  alerts: "Notifications",
+  daily: "Daily Reports",
+  weekly: "Weekly Reports",
+  month: "Monthly Reports",
+  year: "Annual Reports",
+  custom: "Custom Reports",
+};
+const groups: [string, any, string[]][] = [
+  [
+    "Spreadsheet Workspace",
+    FileSpreadsheet,
+    ["books", "sales", "monthly", "csr", "expenses", "monthlyExpenses"],
+  ],
+  [
+    "Farm Operations",
+    Sprout,
+    ["harvest", "batches", "rooms", "flush", "wastage", "inventory", "stock"],
+  ],
+  [
+    "Finance",
+    Wallet,
+    [
+      "customers",
+      "suppliers",
+      "customer",
+      "supplier",
+      "payments",
+      "accounts",
+      "cash",
+      "bank",
+      "upi",
+      "collections",
+      "disbursements",
+      "profit",
+    ],
+  ],
+  [
+    "Reports",
+    ChartNoAxesCombined,
+    [
+      "daily",
+      "weekly",
+      "month",
+      "year",
+      "batch",
+      "room",
+      "stage",
+      "category",
+      "custom",
+      "history",
+    ],
+  ],
+  [
+    "Administration",
+    Settings,
+    ["import", "export", "templates", "logs", "backup", "users", "settings"],
+  ],
+];
+const initial = () => {
+  const [from, to] = range("This Month");
+  return { from, to };
+};
+export function Filters({ detail = false }: { detail?: boolean }) {
+  const { f, setF, raw, c } = useFarm();
+  const [custom, toggle] = useState(false);
+  const opts = [
+    "Today",
+    "Yesterday",
+    "Last 7 Days",
+    "This Month",
+    "Last Month",
+    "This Quarter",
+    "This Financial Year",
+    "All Dates",
+  ];
+  const value =
+    opts.find((x) => range(x).join() === [f.from, f.to].join()) || "Custom";
+  return (
+    <div className="actions">
+      <div className="selectIcon">
+        <CalendarDays />
+        <select
+          aria-label="Date range"
+          value={custom ? "Custom" : value}
+          onChange={(e) => {
+            const v = e.target.value;
+            toggle(v === "Custom");
+            if (v !== "Custom") {
+              const [from, to] = range(v);
+              setF({ ...f, from, to });
+            }
+          }}
+        >
+          {[...opts, "Custom"].map((x) => (
+            <option key={x}>{x}</option>
+          ))}
+        </select>
+      </div>
+      {(custom || value === "Custom" || detail) &&
+        ["from", "to"].map((x) => (
+          <input
+            aria-label={x}
+            key={x}
+            type="date"
+            value={f[x]}
+            onChange={(e) => setF({ ...f, [x]: e.target.value })}
+          />
+        ))}
+      {detail &&
+        Object.entries({
+          batch: raw.batches.map((r) => r.name),
+          room: raw.rooms.map((r) => r.name),
+          stage: c.stage.split(","),
+          party: raw.customers.map((r) => r.name),
+          vendor: raw.suppliers.map((r) => r.name),
+          item: c.item.split(","),
+        }).map(([x, a]) => (
+          <select
+            key={x}
+            aria-label={x}
+            value={f[x] || ""}
+            onChange={(e) => setF({ ...f, [x]: e.target.value })}
+          >
+            <option value="">All · {x}</option>
+            {a.map((s) => (
+              <option key={s}>{s}</option>
+            ))}
+          </select>
+        ))}
+    </div>
+  );
+}
+export default function Workspace() {
+  const [state, set] = useState<any>(),
+    [page, goto] = useState("home"),
+    [day, setDay] = useState(today),
+    [f, setF] = useState<Row>(initial),
+    [dark, theme] = useState(false),
+    [collapsed, collapse] = useState(false),
+    [open, expand] = useState([0, 1]),
+    [q, query] = useState(""),
+    [dialog, modal] = useState(""),
+    [message, notify] = useState(""),
+    [file, show] = useState<any>(),
+    [busy, loading] = useState(false);
+  const rev = useRef(0);
+  const sequence = useRef(0);
+  async function refresh() {
+    const ticket = ++sequence.current;
+    async function get(url: string) {
+      const r = await fetch(url, { cache: "no-store" });
+      if (r.status === 401) {
+        location.reload();
+        throw Error("Session expired");
+      }
+      if (r.status === 409) throw Error("Records changed. Reload to continue.");
+      if (!r.ok) throw Error("Could not load all farm records");
+      return r.json();
+    }
+    try {
+      const a = await completePages(await get("/api/farm"), get);
+      if (ticket === sequence.current) {
+        rev.current = a.revision;
+        set(a);
+      }
+    } catch (e: any) {
+      if (ticket === sequence.current) notify(e.message);
+      throw e;
+    }
+  }
+  useEffect(() => {
+    refresh().catch((e) => notify(e.message));
+    theme(localStorage.theme === "dark");
+    collapse(innerWidth < 900);
+  }, []);
+  useEffect(() => {
+    if (message) {
+      const timer = setTimeout(() => notify(""), 6000);
+      return () => clearTimeout(timer);
+    }
+  }, [message]);
+  function go(k: string) {
+    goto(k);
+    modal("");
+    query("");
+    if (innerWidth < 900) collapse(true);
+    if (k === "home") setF(initial());
+    else if (
+      ["monthly", "monthlyExpenses", "annual", "annualExpenses"].includes(k)
+    )
+      setF({
+        from:
+          day.slice(0, k.startsWith("annual") ? 4 : 7) +
+          (k.startsWith("annual") ? "-01-01" : "-01"),
+        to: k.startsWith("annual")
+          ? day.slice(0, 4) + "-12-31"
+          : new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0))
+              .toISOString()
+              .slice(0, 10),
+      });
+    else if (["weekly", "daily", "month", "year"].includes(k)) {
+      const [from, to] = range(
+        (
+          {
+            weekly: "Last 7 Days",
+            daily: "Today",
+            month: "This Month",
+            year: "This Financial Year",
+          } as Row
+        )[k],
+      );
+      setF({ from, to });
+    }
+  }
+  async function run(b: any, quiet = false) {
+    try {
+      const r = await post({ ...b, revision: rev.current });
+      const a = await r.json();
+      if (b.action !== "draft") rev.current = a.revision;
+      if (!quiet) {
+        await refresh();
+        notify("Saved successfully");
+      }
+      return a;
+    } catch (e: any) {
+      notify(e.message);
+      return null;
+    }
+  }
+  async function output(k: string, x: any = {}, pdf = false) {
+    loading(true);
+    try {
+      const res = await post({
+        action: pdf ? "pdf" : "excel",
+        filter: f,
+        k,
+        ...x,
+      });
+      const url = URL.createObjectURL(await res.blob()),
+        name = res.headers.get("content-disposition")!.split('"')[1];
+      if (pdf) {
+        show({
+          url,
+          name,
+          pages: res.headers.get("x-pages"),
+          orientation: x.orientation || state.config.orientation,
+        });
+        modal("pdf");
+        await refresh();
+      } else {
+        saveUrl(url, name);
+        setTimeout(() => URL.revokeObjectURL(url), 5000);
+      }
+    } catch (e: any) {
+      notify(e.message);
+    } finally {
+      loading(false);
+    }
+  }
+  if (!state)
+    return (
+      <div className="loading">
+        <img src="/logo.png" />
+        {message || "Opening farm records…"}
+      </div>
+    );
+  if (state.user.role === "Viewer")
+    return (
+      <main className="mx-auto max-w-4xl p-6">
+        <section className="panel">
+          <div className="heading">
+            <h1>Finalized reports</h1>
+            <button onClick={() => signOut()}>Sign out</button>
+          </div>
+          <p>
+            Signed in as {state.user.name}. Only finalized daily reports are
+            available.
+          </p>
+          {!state.history.length && <p>No finalized reports available.</p>}
+          {state.history.map((h: any) => (
+            <div className="actions list" key={h.id}>
+              <b>{h.title}</b>
+              <span className="spacer" />
+              {["pdf", "excel"].map((action) => (
+                <button
+                  key={action}
+                  onClick={async () => {
+                    try {
+                      const result = await post({ action, id: h.id });
+                      const url = URL.createObjectURL(await result.blob());
+                      saveUrl(
+                        url,
+                        result.headers
+                          .get("content-disposition")!
+                          .split('"')[1],
+                      );
+                      setTimeout(() => URL.revokeObjectURL(url), 5000);
+                    } catch (e: any) {
+                      notify(e.message);
+                    }
+                  }}
+                >
+                  {action === "pdf" ? "PDF" : "Excel"}
+                </button>
+              ))}
+            </div>
+          ))}
+          {message && <p role="alert">{message}</p>}
+        </section>
+      </main>
+    );
+  const { user, config: c, data: raw } = state,
+    admin = user.role === "Administrator",
+    edit = user.role !== "Viewer",
+    d = enrich(raw, f.to),
+    all = enrich(raw),
+    m = metrics(all);
+  const alerts: string[][] = [];
+  for (const r of [...all.sales, ...all.expenses])
+    if (+r.pending > 0)
+      alerts.push([
+        r.state +
+          " · " +
+          (r.party || r.vendor || r.category) +
+          " · ₹" +
+          r.pending,
+        "payments",
+      ]);
+  for (const r of inventory(all))
+    if (known(r.balance) && +r.balance <= +c.low)
+      alerts.push([
+        "Low inventory · " + r.item + " " + r.balance + " " + r.unit,
+        "inventory",
+      ]);
+  if (+m.wasteRate > +c.high)
+    alerts.push(["Wastage exceeds " + c.high + "%", "wastage"]);
+  for (const r of all.sales)
+    if (!all.harvest.some((h) => h.date === r.date && h.batch === r.batch))
+      alerts.push([
+        "No harvest recorded · " + r.batch + " · " + fmt(r.date),
+        "harvest",
+      ]);
+  for (const k of ["sales", "expenses", "harvest"])
+    if (
+      all[k].some((x) => x.date === today()) &&
+      !state.history.some((h: any) => h.lockKey === k + ":" + today())
+    )
+      alerts.push(["Draft · " + names[k], k]);
+  const options = Object.keys(titles).filter(
+    (k) =>
+      admin ||
+      !["users", "backup", "settings", "templates", "logs"].includes(k),
+  );
+  const matches = [
+    ...options.map((k) => [titles[k], k]),
+    ...Object.keys(models).flatMap((k) =>
+      raw[k].map((r: Row) => [
+        names[k] +
+          " · " +
+          (r.name || r.party || r.vendor || r.item || r.reference || r.id) +
+          " " +
+          fmt(r.date),
+        k,
+        r.date,
+      ]),
+    ),
+  ]
+    .filter(([s]) => s.toLowerCase().includes(q.toLowerCase()))
+    .slice(0, 10);
+  return (
+    <Context.Provider
+      value={{
+        state,
+        d,
+        raw,
+        c,
+        f,
+        setF,
+        go,
+        run,
+        download: output,
+        preview: (k: string, x: any) => output(k, x, true),
+        notify,
+        modal,
+        edit,
+        admin,
+        day,
+        setDay,
+        refresh,
+        page,
+      }}
+    >
+      <div
+        className={
+          "shell " + (dark ? "dark " : "") + (collapsed ? "closed" : "")
+        }
+      >
+        <aside>
+          <div className="brand">
+            <img src="/logo.png" alt={c.company} />
+            <div>
+              {c.company === "MAHADEV MUSHROOM FARM" ? (
+                <>
+                  Mahadev<span>Mushroom Farm</span>
+                </>
+              ) : (
+                c.company
+              )}
+            </div>
+          </div>
+          <nav>
+            <small>OVERVIEW</small>
+            <button
+              className={page === "home" ? "active" : ""}
+              onClick={() => go("home")}
+            >
+              <LayoutDashboard /> Dashboard
+            </button>
+            {groups.map(([title, Icon, keys], i) => (
+              <div key={i}>
+                <button
+                  className="groupTitle"
+                  onClick={() =>
+                    expand(
+                      open.includes(i)
+                        ? open.filter((x) => x !== i)
+                        : [...open, i],
+                    )
+                  }
+                >
+                  <Icon />
+                  {title}
+                  <ChevronDown
+                    style={{
+                      transform: open.includes(i) ? "" : "rotate(-90deg)",
+                    }}
+                  />
+                </button>
+                {open.includes(i) && (
+                  <div className="navlist">
+                    {keys
+                      .filter((k) => options.includes(k))
+                      .map((k) => (
+                        <button
+                          key={k}
+                          className={page === k ? "active" : ""}
+                          onClick={() => go(k)}
+                        >
+                          {titles[k]}
+                        </button>
+                      ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </nav>
+          <div className="profile">
+            <b>{user.name[0].toUpperCase()}</b>
+            <div>
+              {user.name}
+              <small>{user.role}</small>
+            </div>
+            <button title="Sign out" onClick={() => signOut()}>
+              <LogOut />
+            </button>
+          </div>
+        </aside>
+        <main>
+          <header>
+            <button aria-label="Menu" onClick={() => collapse(!collapsed)}>
+              <PanelLeft />
+            </button>
+            <div className="search">
+              <Search />
+              <input
+                placeholder="Search records, workbooks…"
+                value={q}
+                onChange={(e) => query(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Escape") query("");
+                }}
+              />
+              {q && (
+                <div className="results">
+                  {matches.length
+                    ? matches.map(([s, k, date], i) => (
+                        <button
+                          key={i}
+                          onClick={() => {
+                            if (date) setDay(date);
+                            go(k);
+                          }}
+                        >
+                          {s}
+                        </button>
+                      ))
+                    : "No results"}
+                </div>
+              )}
+            </div>
+            <span className="spacer" />
+            <span className="date">
+              <CalendarDays />
+              {fmt(today())}
+            </span>
+            <button title="Refresh" onClick={() => refresh().catch(() => {})}>
+              <RefreshCw />
+            </button>
+            <button
+              title="Change theme"
+              onClick={() => {
+                localStorage.theme = dark ? "light" : "dark";
+                theme(!dark);
+              }}
+            >
+              {dark ? <Sun /> : <Moon />}
+            </button>
+            <button
+              className="bell"
+              title="Notifications"
+              onClick={() => go("alerts")}
+            >
+              <Bell />
+              {alerts.length > 0 && <i />}
+            </button>
+          </header>
+          <article>
+            <div className="heading">
+              <div>
+                <h1>{titles[page]}</h1>
+                {page === "home" && (
+                  <p>Welcome back, {user.name}. Here’s your farm overview.</p>
+                )}
+              </div>
+              {page === "home" && (
+                <div className="actions">
+                  <Filters />
+                  <button onClick={() => go("generate")}>
+                    <FileText />
+                    Generate Report
+                  </button>
+                  {edit && (
+                    <button className="primary" onClick={() => modal("add")}>
+                      <Plus />
+                      Add Transaction
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+            {page === "home" ? (
+              <Dashboard />
+            ) : models[page] ? (
+              <Grid key={page} />
+            ) : page === "books" ? (
+              <Books />
+            ) : page === "import" ? (
+              <ImportSheet />
+            ) : page === "alerts" ? (
+              <div className="panel">
+                {alerts.length
+                  ? alerts.map(([s, k], i) => (
+                      <button className="list" key={i} onClick={() => go(k)}>
+                        {s}
+                        <ArrowRight />
+                      </button>
+                    ))
+                  : "No active alerts"}
+              </div>
+            ) : [
+                "daily",
+                "weekly",
+                "month",
+                "year",
+                "custom",
+                "generate",
+                "export",
+              ].includes(page) ? (
+              <Generator key={page} />
+            ) : names[page] ? (
+              <TableView key={page} />
+            ) : (
+              <Admin key={page} />
+            )}
+          </article>
+        </main>
+        {dialog && (
+          <div className="overlay">
+            <div className={"panel dialog " + dialog}>
+              <div className="heading">
+                <h2>
+                  {dialog === "pdf" ? "Report preview" : "Add transaction"}
+                </h2>
+                <button
+                  onClick={() => {
+                    if (dialog === "pdf") URL.revokeObjectURL(file.url);
+                    modal("");
+                  }}
+                >
+                  <X />
+                </button>
+              </div>
+              {dialog === "pdf" ? (
+                <>
+                  <div className="actions">
+                    <span>
+                      {file.name} · {file.pages} pages · {file.orientation}
+                    </span>
+                    <button onClick={() => window.frames[0]?.print()}>
+                      <Printer />
+                      Print
+                    </button>
+                    <button
+                      className="primary"
+                      onClick={() => saveUrl(file.url, file.name)}
+                    >
+                      <Download />
+                      Download PDF
+                    </button>
+                  </div>
+                  <iframe title="Report" src={file.url} />
+                </>
+              ) : (
+                [
+                  "sales",
+                  "expenses",
+                  "harvest",
+                  "payments",
+                  "stock",
+                  "accounts",
+                ].map((k) => (
+                  <button
+                    className="list"
+                    key={k}
+                    onClick={() => {
+                      setDay(today());
+                      go(k);
+                    }}
+                  >
+                    <Table2 />
+                    {names[k]}
+                    <ArrowRight />
+                  </button>
+                ))
+              )}
+            </div>
+          </div>
+        )}
+        {(message || busy) && (
+          <button className="toast" onClick={() => notify("")}>
+            {busy ? "Preparing file…" : message}
+          </button>
+        )}
+      </div>
+    </Context.Provider>
+  );
+}

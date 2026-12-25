@@ -1,0 +1,26 @@
+// Local deterministic checks only. Never start PostgreSQL, create identities or load farm.env.
+import { spawnSync } from "node:child_process";
+const env = { FARM_LOCAL: "1" };
+for (const k of [
+  "SystemRoot",
+  "WINDIR",
+  "PATH",
+  "TEMP",
+  "TMP",
+  "COMSPEC",
+  "PATHEXT",
+])
+  if (process.env[k]) env[k] = process.env[k];
+const result = spawnSync(
+  process.execPath,
+  [
+    "node_modules/tsx/dist/cli.mjs",
+    "--test",
+    "tests/access.test.ts",
+    "tests/engineering.test.ts",
+    "tests/farm.test.ts",
+  ],
+  { stdio: "inherit", env, windowsHide: true },
+);
+if (result.error) throw result.error;
+process.exitCode = result.status ?? 1;

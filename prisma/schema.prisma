@@ -1,0 +1,262 @@
+generator client {
+ provider = "prisma-client-js"
+}
+datasource db {
+ provider = "postgresql"
+ url = env("DATABASE_URL")
+}
+enum Role {
+ Administrator
+ Accountant
+ Viewer
+}
+model User {
+ id String @id @default(uuid())
+ name String @unique
+ role Role
+ hash String
+ active Boolean @default(true)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ logs AuditLog[]
+ @@index([createdAt,id])
+}
+model AuditLog {
+ id Int @id @default(autoincrement())
+ userId String
+ user User @relation(fields:[userId],references:[id])
+ action String
+ target String
+ before Json?
+ after Json?
+ createdAt DateTime @default(now())
+ @@index([target,createdAt])
+}
+model Workbook {
+ id String @id
+ name String @unique
+ snapshot Json
+ archived Boolean @default(false)
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ versions SpreadsheetVersion[]
+ @@index([createdAt,id])
+}
+model SpreadsheetVersion {
+ id String @id @default(uuid())
+ bookId String
+ book Workbook @relation(fields:[bookId],references:[id])
+ snapshot Json
+ author String
+ createdAt DateTime @default(now())
+ @@index([createdAt,id])
+}
+model Settings {
+ id String @id
+ value Json
+ updatedAt DateTime @updatedAt
+}
+model Report {
+ id String @id @default(uuid())
+ title String
+ author String
+ content Json
+ lockKey String?
+ createdAt DateTime @default(now())
+ @@index([lockKey])
+ @@index([createdAt,id])
+}
+model Attachment {
+ id String @id @default(uuid())
+ name String
+ data Bytes
+ author String
+ createdAt DateTime @default(now())
+}
+model Customer {
+ id String @id
+ name String @unique
+ address String
+ phone String
+ opening Decimal @db.Decimal(18,2)
+ creditLimit Decimal? @db.Decimal(18,2)
+ terms String
+ notes String
+ sales SalesTransaction[]
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([createdAt,id])
+}
+model Supplier {
+ id String @id
+ name String @unique
+ address String
+ phone String
+ opening Decimal @db.Decimal(18,2)
+ terms String
+ notes String
+ expenses ExpenseTransaction[]
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([createdAt,id])
+}
+model Room {
+ id String @id
+ name String @unique
+ capacity Decimal? @db.Decimal(18,3)
+ status String
+ notes String
+ batches Batch[]
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([createdAt,id])
+}
+model Batch {
+ id String @id
+ name String @unique
+ room String
+ location Room @relation(fields:[room],references:[name],onUpdate:Restrict)
+ date String
+ item String
+ expected String
+ actual String
+ stage String
+ target Decimal? @db.Decimal(18,3)
+ status String
+ notes String
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ production ProductionRecord[]
+ sales SalesTransaction[]
+ flushes Flush[]
+ @@index([date,room])
+ @@index([createdAt,id])
+}
+model Flush {
+ id String @id
+ batch String
+ lot Batch @relation(fields:[batch],references:[name],onUpdate:Restrict)
+ stage String
+ date String
+ end String
+ status String
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@unique([batch,stage])
+ @@index([createdAt,id])
+}
+model SalesTransaction {
+ id String @id
+ date String
+ batch String
+ lot Batch @relation(fields:[batch],references:[name],onUpdate:Restrict)
+ stage String
+ item String
+ party String
+ customer Customer @relation(fields:[party],references:[name],onUpdate:Restrict)
+ address String
+ packing String
+ boxes String
+ qty Decimal @db.Decimal(18,3)
+ rate Decimal @db.Decimal(18,2)
+ amount Decimal @db.Decimal(18,2)
+ status String
+ method String
+ initial Decimal @db.Decimal(18,2)
+ due String
+ payments Payment[]
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([date,batch,stage])
+ @@index([party])
+ @@index([createdAt,id])
+}
+model ExpenseTransaction {
+ id String @id
+ date String
+ category String
+ description String
+ vendor String?
+ supplier Supplier? @relation(fields:[vendor],references:[name],onUpdate:Restrict)
+ batch String
+ room String
+ qty Decimal @db.Decimal(18,3)
+ unit String
+ rate Decimal @db.Decimal(18,2)
+ amount Decimal @db.Decimal(18,2)
+ method String
+ status String
+ initial Decimal @db.Decimal(18,2)
+ bill String
+ attachment String
+ notes String
+ treatment String
+ due String
+ payments Payment[]
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([date,batch])
+ @@index([vendor])
+ @@index([createdAt,id])
+}
+model Payment {
+ id String @id
+ date String
+ saleId String?
+ sale SalesTransaction? @relation(fields:[saleId],references:[id],onDelete:Restrict)
+ expenseId String?
+ expense ExpenseTransaction? @relation(fields:[expenseId],references:[id],onDelete:Restrict)
+ reference String @unique
+ amount Decimal @db.Decimal(18,2)
+ method String
+ notes String
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([date,saleId,expenseId])
+ @@index([createdAt,id])
+}
+model ProductionRecord {
+ id String @id
+ date String
+ batch String
+ lot Batch @relation(fields:[batch],references:[name],onUpdate:Restrict)
+ stage String
+ item String
+ gross Decimal? @db.Decimal(18,3)
+ waste Decimal? @db.Decimal(18,3)
+ grossState String
+ wasteState String
+ time String
+ notes String
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([date,batch,stage])
+ @@index([createdAt,id])
+}
+model InventoryTransaction {
+ id String @id
+ date String
+ item String
+ batch String
+ movement String
+ qty Decimal @db.Decimal(18,3)
+ unit String
+ notes String
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([date,item])
+ @@index([createdAt,id])
+}
+model AccountTransaction {
+ id String @id
+ date String
+ movement String
+ method String
+ destination String
+ amount Decimal @db.Decimal(18,2)
+ notes String
+ createdAt DateTime @default(now())
+ updatedAt DateTime @updatedAt
+ @@index([date])
+ @@index([createdAt,id])
+}
