@@ -1,8 +1,6 @@
-# Frontend demo
-
-Vercel serves only the prebuilt demo/public directory. No database or environment variables are needed. Rebuild with `node preview/build.mjs` after frontend edits and commit the refreshed assets. The full application instructions below apply separately.
-
 # Mahadev Mushroom Farm
+
+The Vercel configuration sets `FARM_FRONTEND_ONLY=1` for the read-only dashboard. It uses the original dashboard with empty registers and requires no database or credentials. Backend configuration and login apply only to the connected application.
 
 See [Step 3 engineering and operator notes](STEP-3.md) for the initial migration, offline administrator controls, upload limits and release blockers. The local launcher does not run migrations or provision an administrator automatically.
 

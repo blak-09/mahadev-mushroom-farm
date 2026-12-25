@@ -32,6 +32,7 @@ export function origin(env: NodeJS.ProcessEnv = process.env) {
   }
 }
 export function configured(env: NodeJS.ProcessEnv = process.env) {
+  if (env.FARM_FRONTEND_ONLY === "1") return false;
   if (
     !origin(env) ||
     !env.AUTH_SECRET ||

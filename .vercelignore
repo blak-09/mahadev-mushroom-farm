@@ -21,10 +21,6 @@
 !bundle.mjs
 !auth.ts
 !next-env.d.ts
-!demo/
-!demo/public/
-!demo/public/*
-!vercel.json
 **/.env*
 **/*.env
 **/*.pem
@@ -35,3 +31,4 @@
 **/*.pdf
 **/*.dump
 **/*.bak
+!vercel.json

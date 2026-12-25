@@ -44,77 +44,7 @@ import { Context, post, saveUrl, useFarm } from "./context";
 import Dashboard from "./dashboard";
 import { Grid, TableView } from "./grid";
 import { Books, ImportSheet, Admin, Generator } from "./tools";
-const titles: Row = {
-  ...names,
-  home: "Dashboard",
-  books: "All Workbooks",
-  generate: "Generate Report",
-  history: "Report History",
-  settings: "Settings",
-  templates: "Report Templates",
-  backup: "Backup & Restore",
-  logs: "Activity Logs",
-  users: "User Management",
-  import: "Excel Import",
-  export: "Excel Export",
-  alerts: "Notifications",
-  daily: "Daily Reports",
-  weekly: "Weekly Reports",
-  month: "Monthly Reports",
-  year: "Annual Reports",
-  custom: "Custom Reports",
-};
-const groups: [string, any, string[]][] = [
-  [
-    "Spreadsheet Workspace",
-    FileSpreadsheet,
-    ["books", "sales", "monthly", "csr", "expenses", "monthlyExpenses"],
-  ],
-  [
-    "Farm Operations",
-    Sprout,
-    ["harvest", "batches", "rooms", "flush", "wastage", "inventory", "stock"],
-  ],
-  [
-    "Finance",
-    Wallet,
-    [
-      "customers",
-      "suppliers",
-      "customer",
-      "supplier",
-      "payments",
-      "accounts",
-      "cash",
-      "bank",
-      "upi",
-      "collections",
-      "disbursements",
-      "profit",
-    ],
-  ],
-  [
-    "Reports",
-    ChartNoAxesCombined,
-    [
-      "daily",
-      "weekly",
-      "month",
-      "year",
-      "batch",
-      "room",
-      "stage",
-      "category",
-      "custom",
-      "history",
-    ],
-  ],
-  [
-    "Administration",
-    Settings,
-    ["import", "export", "templates", "logs", "backup", "users", "settings"],
-  ],
-];
+import {groups,titles} from "./navigation";
 const initial = () => {
   const [from, to] = range("This Month");
   return { from, to };
@@ -202,6 +132,7 @@ export default function Workspace() {
     [message, notify] = useState(""),
     [file, show] = useState<any>(),
     [busy, loading] = useState(false);
+  const [loadError, setLoadError] = useState(false);
   const rev = useRef(0);
   const sequence = useRef(0);
   async function refresh() {
@@ -220,10 +151,14 @@ export default function Workspace() {
       const a = await completePages(await get("/api/farm"), get);
       if (ticket === sequence.current) {
         rev.current = a.revision;
+        setLoadError(false);
         set(a);
       }
     } catch (e: any) {
-      if (ticket === sequence.current) notify(e.message);
+      if (ticket === sequence.current) {
+        setLoadError(true);
+        set(undefined);
+      }
       throw e;
     }
   }
@@ -320,7 +255,16 @@ export default function Workspace() {
     return (
       <div className="loading">
         <img src="/logo.png" />
-        {message || "Opening farm records…"}
+        {loadError ? (
+          <>
+            <p>
+              Farm records are unavailable. Check your connection and try again.
+            </p>
+            <button onClick={() => refresh().catch(() => {})}>Retry</button>
+          </>
+        ) : (
+          "Opening farm records…"
+        )}
       </div>
     );
   if (state.user.role === "Viewer")
