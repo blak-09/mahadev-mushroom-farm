@@ -1,3 +1,4 @@
+import { validSupabaseTarget } from "./supabase";
 export type Actor = {
   id: string;
   name: string;
@@ -42,6 +43,13 @@ export function configured(env: NodeJS.ProcessEnv = process.env) {
     return false;
   try {
     const db = new URL(env.DATABASE_URL);
+    if (!validSupabaseTarget(db)) return false;
+    // Owner credentials belong only in the offline database tools.
+    if (/\.(supabase\.co|supabase\.com)\.?$/i.test(db.hostname)) {
+      const role = decodeURIComponent(db.username).split(".")[0];
+      if (!role || !db.password || /^(postgres|supabase_admin)$/i.test(role))
+        return false;
+    }
     if (!["postgresql:", "postgres:"].includes(db.protocol) || !db.hostname)
       return false;
     if (env.VERCEL || env.VERCEL_ENV || env.FARM_LOCAL !== "1") {

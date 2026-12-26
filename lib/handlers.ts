@@ -139,7 +139,11 @@ function localRestore() {
   return (
     !process.env.VERCEL &&
     !process.env.VERCEL_ENV &&
-    process.env.FARM_LOCAL === "1"
+    process.env.FARM_LOCAL === "1" &&
+    !!process.env.DATABASE_URL &&
+    ["127.0.0.1", "localhost", "[::1]"].includes(
+      new URL(process.env.DATABASE_URL).hostname,
+    )
   );
 }
 export function farmHandlers(
@@ -187,7 +191,7 @@ export function farmHandlers(
           const next = await page(t, u, q.get("page")!, q.get("after") || "");
           return json({ ...next, revision: v, actor: u.id, role: u.role });
         },
-        { isolationLevel: "RepeatableRead" },
+        { isolationLevel: "RepeatableRead", timeout: 30000 },
       );
     authorize(u, selectors[0] || "overview");
     if (u.role === "Viewer")
@@ -202,7 +206,7 @@ export function farmHandlers(
               : {}),
           });
         },
-        { isolationLevel: "RepeatableRead" },
+        { isolationLevel: "RepeatableRead", timeout: 30000 },
       );
     if (q.has("audit")) {
       if (!/^\d{1,10}$/.test(id))
@@ -264,7 +268,7 @@ export function farmHandlers(
             );
           return JSON.stringify(obj);
         },
-        { isolationLevel: "RepeatableRead" },
+        { isolationLevel: "RepeatableRead", timeout: 60000 },
       );
       const encrypted = Buffer.from(JSON.stringify(seal(payload)));
       if (encrypted.length > maxBytes - 512)
@@ -304,7 +308,8 @@ export function farmHandlers(
                 orderBy: { id: "desc" },
               }),
         }),
-        { isolationLevel: "RepeatableRead" },
+        // Keep all register pages in a consistent snapshot across the remote pooler.
+        { isolationLevel: "RepeatableRead", timeout: 45000 },
       ),
     );
   }

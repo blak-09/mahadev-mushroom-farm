@@ -2,6 +2,7 @@
 import { createInterface } from "node:readline/promises";
 import { Writable } from "node:stream";
 import { PrismaClient } from "@prisma/client";
+import { prismaConnection } from "../lib/supabase";
 import { adminTarget, applyAdmin } from "./admin-policy";
 async function run() {
   const args = process.argv.slice(2),
@@ -57,7 +58,7 @@ async function run() {
     const pass = await ask("New password (16–128 characters): ", true);
     if ((await ask("Repeat new password: ", true)) !== pass) throw Error();
     const db = new PrismaClient({
-      datasourceUrl: process.env.DATABASE_URL,
+      datasourceUrl: prismaConnection(process.env.DATABASE_URL),
       log: [],
     });
     try {

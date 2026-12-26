@@ -16,10 +16,11 @@ const target = new URL(process.env.DATABASE_URL);
 assert.equal(target.hostname, "127.0.0.1");
 assert.equal(target.pathname, "/postgres");
 assert.equal(target.password, "");
+assert.equal(target.search, "?schema=farm");
 assert(path.basename(path.dirname(directory)).startsWith("farm-synthetic-"));
 assert.equal(
   path.basename(directory),
-  mode === "restore" ? "restore" : "source",
+  mode.startsWith("login") ? "login" : mode === "restore" ? "restore" : "source",
 );
 async function main() {
   const client = new Client({ connectionString: target.href, ssl: false });
@@ -36,24 +37,28 @@ async function main() {
     assert.equal(info.port, +target.port);
     assert.equal(info.db, "postgres");
     assert.equal(info.actor, "postgres");
-    const { rows } = await client.query(
+    const publicTables = await client.query(
       "SELECT tablename FROM pg_tables WHERE schemaname='public'",
+    );
+    assert.equal(publicTables.rowCount, 0);
+    const { rows } = await client.query(
+      "SELECT tablename FROM pg_tables WHERE schemaname='farm'",
     );
     console.log(
       "Verified isolated " +
         mode +
         " target on 127.0.0.1:" +
         info.port +
-        ", public tables=" +
+        ", public tables=0, farm tables=" +
         rows.length,
     );
-    if (mode === "empty") {
+    if (mode === "empty" || mode === "login-empty") {
       assert.equal(rows.length, 0);
       return;
     }
     assert.equal(rows.length, 19);
     const migrations = await client.query(
-      "SELECT migration_name,finished_at FROM _prisma_migrations WHERE rolled_back_at IS NULL",
+      "SELECT migration_name,finished_at FROM farm._prisma_migrations WHERE rolled_back_at IS NULL",
     );
     assert.equal(migrations.rowCount, 1);
     assert.equal(migrations.rows[0].migration_name, "0001_initial");
@@ -63,6 +68,10 @@ async function main() {
   }
   const db = new PrismaClient();
   try {
+    if (mode === "login") {
+      await require("./local-login.cjs")(db);
+      return;
+    }
     const actor = {
       id: "synthetic-test-actor",
       name: "Synthetic operator",
@@ -72,6 +81,14 @@ async function main() {
     const expenses = () =>
       db.expenseTransaction.findMany({ orderBy: { id: "asc" } });
     if (mode === "save") {
+      const { allowLogin } = require("../lib/login.ts");
+      assert.equal(await allowLogin(db, "synthetic-operator"), true);
+      assert.equal(
+        await db.settings.count({ where: { id: { startsWith: "auth:" } } }),
+        2,
+      );
+      await db.settings.deleteMany({ where: { id: { startsWith: "auth:" } } });
+      console.log("Login throttling verified in farm schema.");
       // Nonfunctional hash placeholder. No password, token, DB role or login is provisioned.
       await db.user.create({ data: { ...actor, hash: "!unusable!" } });
       await db.supplier.create({

@@ -1,6 +1,8 @@
 export default {
   outputFileTracingRoot: process.cwd(),
   outputFileTracingIncludes: {
+    "/*": ["./prisma/supabase-ca.crt"],
+    "/api/**/*": ["./prisma/supabase-ca.crt"],
     "/api/farm": ["./public/logo.png", "./node_modules/pdfkit/js/data/**/*"],
   },
   devIndicators: false,

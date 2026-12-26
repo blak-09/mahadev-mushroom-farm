@@ -9,6 +9,7 @@
 !lib/**/*.ts
 !prisma/
 !prisma/schema.prisma
+!prisma/supabase-ca.crt
 !public/
 !public/logo.png
 !public/farm.svg

@@ -70,7 +70,8 @@ async function start(dir) {
     "-h 127.0.0.1 -p " + port,
   );
   return {
-    DATABASE_URL: "postgresql://postgres@127.0.0.1:" + port + "/postgres",
+    DATABASE_URL:
+      "postgresql://postgres@127.0.0.1:" + port + "/postgres?schema=farm",
     FARM_TEST_DIR: dir,
   };
 }
@@ -134,6 +135,22 @@ const worker = (mode, configuration) =>
       force: false,
     });
     worker("restore", await start(restore));
+    if (process.argv.includes("--login")) {
+      stop();
+      const login = path.join(scratch, "login");
+      execFileSync(path.join(bin, "initdb.exe"), [
+        "-D", login, "-U", "postgres", "--encoding=UTF8", "--locale=C", "--auth=trust",
+      ], { cwd: scratch, env, stdio: "ignore" });
+      const limited = process.argv.includes("--limited");
+      fs.writeFileSync(path.join(login, "pg_hba.conf"),
+        "host postgres postgres 127.0.0.1/32 trust\n" +
+        (limited ? "host postgres farm_app 127.0.0.1/32 scram-sha-256\n" : ""));
+      const local = await start(login);
+      worker("login-empty", local);
+      run(["node_modules/prisma/build/index.js", "migrate", "deploy",
+        "--schema", "prisma/schema.prisma"], local);
+      worker("login", { ...local, FARM_TEST_LIMITED: limited ? "1" : "0" });
+    }
   } finally {
     stop();
     assert.equal(path.dirname(scratch), os.tmpdir());

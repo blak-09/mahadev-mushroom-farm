@@ -1,4 +1,5 @@
 import { current } from "../auth";
+import { db } from "../lib/db";
 import { configured } from "../lib/security";
 import Login from "./login";
 import Workspace from "./workspace";
@@ -26,7 +27,13 @@ export default async function Home() {
     return unavailable;
   }
   try {
-    return (await current()) ? <Workspace /> : <Login />;
+    if (await current()) return <Workspace />;
+    // Do not offer a sign-in form until the offline bootstrap has succeeded.
+    const ready = await db.user.findFirst({
+      where: { active: true, role: "Administrator" },
+      select: { id: true },
+    });
+    return ready ? <Login /> : unavailable;
   } catch {
     return unavailable;
   }
