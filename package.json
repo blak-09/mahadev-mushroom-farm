@@ -6,6 +6,7 @@
     "build": "prisma generate && node bundle.mjs && next build --webpack",
     "start": "next start -H 127.0.0.1",
     "test": "node tests/integration.mjs",
+    "test:postgres": "node tests/local-postgres-check.cjs",
     "db": "node db.mjs",
     "admin:offline": "tsx scripts/admin.ts"
   },
