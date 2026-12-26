@@ -1,5 +1,16 @@
 # Step 3 — local engineering review
 
+## Disposable PostgreSQL verification
+
+On Windows, run `npm run test:postgres` with the existing dependencies. This uses the bundled PostgreSQL binaries and creates a temporary, loopback-only cluster with local trust authentication. Use a trusted workstation. The runner checks the server address, port, data directory, database name and empty public schema before migrating. It runs the farm handlers directly with a synthetic actor and checks the following operations.
+
+- Two expense saves at the same revision. One commits, the stale save returns HTTP 409, and retrying after refresh records the other expense once.
+- A two-row edit whose second supplier reference is invalid. Both original expenses and their two audit events survive.
+- A cold backup restored into a separate directory and restarted on a different loopback port. The migration, actor, audit records and both expense amounts survive.
+- Application archive restoration in a transaction. An invalid reference rolls back deletions. A valid restore reproduces the complete original expense rows.
+
+The runner shuts down the temporary cluster and removes its files. Browser session issuance and provider-managed backups require separate checks.
+
 **Release decision — hold.** Work was confined to source and local synthetic tests. No database was initialized, queried or changed. No account, credential, grant, software installation, external service or deployment was created. No provider settings were changed. An already running server and existing production build do not incorporate these source changes.
 
 ## What passed

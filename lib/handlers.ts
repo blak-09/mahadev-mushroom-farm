@@ -37,6 +37,24 @@ import { pdf, excelTable, excelBook } from "./output";
 import Excel from "exceljs";
 import { z } from "zod";
 
+function transactionKey(k: string, row: Row) {
+  const columns =
+    k === "sales"
+      ? [
+          "date",
+          "batch",
+          "stage",
+          "party",
+          "packing",
+          "boxes",
+          "qty",
+          "rate",
+          "item",
+        ]
+      : ["date", "vendor", "bill", "category", "description", "qty", "rate"];
+  return JSON.stringify(columns.map((column) => row[column]));
+}
+
 function json(v: any, status = 200) {
   const content = JSON.stringify(v);
   if (Buffer.byteLength(content) > maxBytes)
@@ -405,20 +423,6 @@ export function farmHandlers(
         "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
       );
     }
-    if (action === "draft") {
-      check(b.key.startsWith("draft:" + u.id + ":"), "Invalid key");
-      const value = {
-        rows: z.array(z.record(z.string(), z.string())).max(4000).parse(b.rows),
-        revision: b.revision,
-        partial: b.partial === true,
-      };
-      await db.settings.upsert({
-        where: { id: b.key },
-        create: { id: b.key, value },
-        update: { value },
-      });
-      return json({ revision: b.revision });
-    }
     if (["restore", "settings", "user", "reopen"].includes(action))
       check(admin, "Administrator required");
     return json(
@@ -431,11 +435,27 @@ export function farmHandlers(
           });
           if (!actor?.active || actor.role !== u.role)
             throw new Denied(403, "Account access changed");
-          if (!["book", "attachment"].includes(action))
-            check(
-              (await revision(t)) === b.revision,
-              "Records changed. Refresh before saving.",
-            );
+          if (
+            !["book", "attachment"].includes(action) &&
+            (await revision(t)) !== b.revision
+          )
+            throw new Denied(409, "Records changed. Refresh before saving.");
+          if (action === "draft") {
+            const value = {
+              rows: z
+                .array(z.record(z.string(), z.string()))
+                .max(4000)
+                .parse(b.rows),
+              revision: b.revision,
+              partial: b.partial === true,
+            };
+            await t.settings.upsert({
+              where: { id: b.key },
+              create: { id: b.key, value },
+              update: { value },
+            });
+            return { revision: b.revision };
+          }
           let before: any = null,
             after: any = null,
             target = String(k || id || action),
@@ -455,57 +475,57 @@ export function farmHandlers(
                     .min(1)
                     .max(4000)
                     .parse(b.rows);
+            const byId = new Map(d[k].map((row) => [row.id, row]));
+            const locked = new Set(locks.map((lock) => lock.lockKey));
+            const seen = new Set<string>();
+            const counts = new Map<string, number>();
+            const invoice = k === "sales" || k === "expenses";
+            if (invoice)
+              for (const row of byId.values()) {
+                const key = transactionKey(k, row);
+                counts.set(key, (counts.get(key) ?? 0) + 1);
+              }
             before = [];
             after = [];
             for (const input of a) {
-              const old = d[k].find((r) => r.id === input.id);
+              check(
+                !seen.has(input.id),
+                "Repeated row ID in the submitted batch",
+              );
+              seen.add(input.id);
+              const old = byId.get(input.id);
               guardAdjustment(u, k, old, input, action === "delete");
               const r = action === "delete" ? null : clean(k, input);
               if (old) before.push(old);
               for (const x of [old, r])
                 if (x?.date)
                   check(
-                    !locks.some((l) => l.lockKey === k + ":" + x.date),
+                    !locked.has(k + ":" + x.date),
                     "Report finalized. Administrator must reopen it.",
                   );
-              d[k] = d[k].filter((x) => x.id !== input.id);
+              byId.delete(input.id);
+              if (invoice && old) {
+                const key = transactionKey(k, old);
+                counts.set(key, counts.get(key)! - 1);
+              }
               if (r) {
                 if (k === "harvest")
                   for (const f of ["gross", "waste"])
                     if (r[f + "State"] !== "Number" && r[f + "State"] !== "Nil")
                       r[f] = r[f + "State"];
-                if (k === "sales" || k === "expenses") {
-                  const keys =
-                    k === "sales"
-                      ? [
-                          "date",
-                          "batch",
-                          "stage",
-                          "party",
-                          "packing",
-                          "boxes",
-                          "qty",
-                          "rate",
-                          "item",
-                        ]
-                      : [
-                          "date",
-                          "vendor",
-                          "bill",
-                          "category",
-                          "description",
-                          "qty",
-                          "rate",
-                        ];
+                if (invoice) {
+                  const key = transactionKey(k, r);
                   check(
-                    !d[k].some((x) => keys.every((y) => x[y] === r[y])),
+                    !counts.get(key),
                     "Duplicate transaction on " + fmt(r.date),
                   );
+                  counts.set(key, 1);
                 }
-                d[k].push(r);
+                byId.set(r.id, r);
                 after.push(r);
               }
             }
+            d[k] = [...byId.values()];
             validate(d);
             if (b.draftKey?.startsWith("draft:" + u.id + ":"))
               await t.settings.deleteMany({ where: { id: b.draftKey } });

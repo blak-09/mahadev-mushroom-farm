@@ -335,6 +335,25 @@ test("revocation between a request and its transaction prevents writes", async (
   );
   assert.deepEqual(writes, []);
 });
+test("draft autosave rechecks account and revision before replacing a draft", async () => {
+  const { send, fake, writes } = fixture(staff);
+  const draft = {
+    action: "draft",
+    key: "draft:" + staff.id + ":rooms",
+    rows: [],
+    revision: 0,
+  };
+  fake.auditLog.findFirst = async () => ({ id: 2 });
+  assert.equal((await send("", draft)).status, 409);
+  fake.user.findUnique = async () => ({ ...staff, active: false });
+  assert.equal((await send("", { ...draft, revision: 2 })).status, 403);
+  assert.deepEqual(writes, []);
+  fake.user.findUnique = async () => ({ ...staff, active: true });
+  assert.deepEqual(await (await send("", { ...draft, revision: 2 })).json(), {
+    revision: 2,
+  });
+  assert.deepEqual(writes, ["draft"]);
+});
 test("attachment type mismatch and oversized result are rejected", async () => {
   const { send, fake, writes } = fixture(staff);
   assert.equal(
@@ -389,4 +408,60 @@ test("hosted restore is denied before opening a transaction", async () => {
     if (previous === undefined) delete process.env.VERCEL;
     else process.env.VERCEL = previous;
   }
+});
+
+test("repeated register IDs reject the full batch before any write", async () => {
+  const { send, writes } = fixture(staff);
+  const row = {
+    id: "00000000-0000-4000-8000-000000000001",
+    name: "Test room",
+    status: "Available",
+  };
+  for (const action of ["save", "import"]) {
+    const response = await send("", {
+      action,
+      revision: 0,
+      k: "rooms",
+      rows: [row, { ...row, name: "Renamed room" }],
+    });
+    assert.equal(response.status, 400);
+    assert.match(await response.text(), /Repeated row ID/);
+  }
+  assert.deepEqual(writes, []);
+});
+test("expense batch distinguishes an edit from a duplicate and respects finalized dates", async () => {
+  const { send, writes, fake } = fixture(staff);
+  const row = {
+    id: "00000000-0000-4000-8000-000000000001",
+    date: "2026-01-02",
+    category: "Packaging",
+    vendor: "Fixture",
+    bill: "B1",
+    description: "Boxes",
+    qty: "1",
+    rate: "3",
+    treatment: "Operating",
+  };
+  const other = { ...row, id: "00000000-0000-4000-8000-000000000002" };
+  const save = (rows: any[]) =>
+    send("", { action: "save", k: "expenses", revision: 0, rows });
+  let response = await save([row, other]);
+  assert.match(await response.text(), /Duplicate transaction/);
+  fake.expenseTransaction.findMany = async () => [row];
+  response = await save([other]);
+  assert.equal(response.status, 400);
+  assert.match(await response.text(), /Duplicate transaction/);
+  fake.report.findMany = async () => [{ lockKey: "expenses:" + row.date }];
+  assert.match(
+    await (await save([{ ...row, date: "2026-01-03" }])).text(),
+    /Report finalized/,
+  );
+  assert.deepEqual(writes, []);
+  fake.report.findMany = async () => [];
+  assert.equal((await save([row, { ...other, bill: "B2" }])).status, 200);
+  assert.deepEqual(writes, [
+    "expenseTransaction",
+    "expenseTransaction",
+    "save",
+  ]);
 });
