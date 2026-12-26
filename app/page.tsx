@@ -15,12 +15,12 @@ export default async function Home() {
       <p>Farm access is unavailable. Contact your administrator.</p>
     </main>
   );
-  if (process.env.FARM_FRONTEND_ONLY === "1") return <LocalShell />;
   if (!configured()) {
     if (
       process.env.NODE_ENV === "development" &&
       process.env.FARM_LOCAL_SHELL === "1" &&
       !process.env.VERCEL &&
+      !process.env.VERCEL_ENV &&
       (await headers()).get("host") === "127.0.0.1:4175"
     )
       return <LocalShell />;

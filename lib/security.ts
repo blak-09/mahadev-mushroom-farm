@@ -33,7 +33,6 @@ export function origin(env: NodeJS.ProcessEnv = process.env) {
   }
 }
 export function configured(env: NodeJS.ProcessEnv = process.env) {
-  if (env.FARM_FRONTEND_ONLY === "1") return false;
   if (
     !origin(env) ||
     !env.AUTH_SECRET ||
@@ -46,8 +45,9 @@ export function configured(env: NodeJS.ProcessEnv = process.env) {
     if (!validSupabaseTarget(db)) return false;
     // Owner credentials belong only in the offline database tools.
     if (/\.(supabase\.co|supabase\.com)\.?$/i.test(db.hostname)) {
-      const role = decodeURIComponent(db.username).split(".")[0];
-      if (!role || !db.password || /^(postgres|supabase_admin)$/i.test(role))
+      const user = decodeURIComponent(db.username);
+      const pooled = db.hostname.replace(/\.$/, "").endsWith(".pooler.supabase.com");
+      if (!db.password || (pooled ? !/^farm_app\.[a-z0-9]+$/.test(user) : user !== "farm_app"))
         return false;
     }
     if (!["postgresql:", "postgres:"].includes(db.protocol) || !db.hostname)

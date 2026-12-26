@@ -15,7 +15,28 @@ test("Supabase app configuration refuses database owner credentials", () => {
   assert.equal(check("postgres.example"), false);
   assert.equal(check("postgres%2Eexample"), false);
   assert.equal(check("supabase_admin"), false);
+  assert.equal(check("other.example"), false);
   assert.equal(check("farm_app.example"), true);
+});
+test("hosted login requires complete production settings and a verified session URL", () => {
+  const settings: NodeJS.ProcessEnv = {
+    NODE_ENV: "production",
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+    AUTH_URL: "https://farm.example.invalid",
+    AUTH_SECRET: "x".repeat(32),
+    DATABASE_URL: "postgresql://farm_app.example:" + "fixture" +
+      "@example.pooler.supabase.com:5432/postgres?schema=farm&sslmode=require&sslaccept=strict",
+  };
+  assert.equal(runtimeConfigured(settings), true);
+  for (const key of ["AUTH_SECRET", "AUTH_URL", "DATABASE_URL", "VERCEL_ENV"])
+    assert.equal(runtimeConfigured({ ...settings, [key]: undefined }), false);
+  for (const change of [
+    { VERCEL_ENV: "preview" }, { AUTH_URL: "http://localhost:3000", FARM_LOCAL: "1" },
+    { AUTH_SECRET: "short" }, { DATABASE_URL: "invalid" },
+    { DATABASE_URL: settings.DATABASE_URL!.replace("5432", "6543") },
+    { DATABASE_URL: settings.DATABASE_URL!.replace("strict", "accept_invalid_certs") },
+  ]) assert.equal(runtimeConfigured({ ...settings, ...change }), false);
 });
 test("Supabase session targets require strict TLS and a dedicated farm schema", () => {
   const uri =

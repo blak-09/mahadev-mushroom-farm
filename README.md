@@ -1,6 +1,6 @@
 # Mahadev Mushroom Farm
 
-The Vercel configuration sets `FARM_FRONTEND_ONLY=1` for the read-only dashboard. It uses the original dashboard with empty registers and requires no database or credentials. Backend configuration and login apply only to the connected application.
+Hosted access requires server-only production settings `AUTH_URL`, `AUTH_SECRET` and `DATABASE_URL`. Use the restricted Supabase farm_app role with the farm schema and verified TLS. Missing configuration leaves the workspace unavailable. The empty shell is confined to the explicit development preview on loopback. See [local Supabase setup](LOCAL-SUPABASE.md) for Windows-specific instructions.
 
 See [Step 3 engineering and operator notes](STEP-3.md) for the initial migration, offline administrator controls, upload limits and release blockers. The local launcher does not run migrations or provision an administrator automatically.
 
