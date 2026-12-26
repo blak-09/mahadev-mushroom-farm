@@ -35,12 +35,14 @@ export default function Login() {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            if (busy) return;
+            set("");
             const f = new FormData(e.currentTarget);
             wait(true);
             try {
               const r = await signIn("credentials", {
-                ...Object.fromEntries(f),
-
+                name: String(f.get("name") ?? "").trim(),
+                password: String(f.get("password") ?? ""),
                 redirect: false,
               });
               if (r?.ok && !r.error) location.reload();
@@ -86,14 +88,14 @@ export default function Login() {
               />
               <button
                 type="button"
-                aria-label="Show password"
+                aria-label={show ? "Hide password" : "Show password"}
                 onClick={() => toggle(!show)}
               >
                 {show ? <EyeOff /> : <Eye />}
               </button>
             </div>
           </label>
-          {error && <p className="error">{error}</p>}
+          {error && <p role="alert" className="error">{error}</p>}
           <Button disabled={busy}>
             {busy ? "Connecting…" : "Sign in"} <ArrowRight />
           </Button>

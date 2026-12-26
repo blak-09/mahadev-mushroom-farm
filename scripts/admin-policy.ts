@@ -1,7 +1,9 @@
 import type { Prisma } from "@prisma/client";
 import { hash } from "../lib/password";
+import { validSupabaseTarget } from "../lib/supabase";
 export function adminTarget(s: string) {
   const u = new URL(s);
+  if (!validSupabaseTarget(u)) throw Error("Invalid Supabase operator target");
   if (
     !["postgres:", "postgresql:"].includes(u.protocol) ||
     !u.hostname ||

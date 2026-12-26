@@ -1,0 +1,143 @@
+// Called only after the worker verifies the fresh loopback cluster and data directory.
+const assert = require("node:assert/strict");
+const { randomBytes, randomUUID } = require("node:crypto");
+const http = require("node:http");
+const { adminTarget, applyAdmin } = require("../scripts/admin-policy.ts");
+
+module.exports = async function checkLogin(db) {
+  const target = adminTarget(process.env.DATABASE_URL);
+  assert.equal(new URL(process.env.DATABASE_URL).hostname, "127.0.0.1");
+  assert.equal(process.env.FARM_LOCAL, "1");
+  assert.equal(await db.user.count(), 0);
+  const origin = "http://127.0.0.1:3000";
+  const limited = process.env.FARM_TEST_LIMITED === "1";
+  const name = "synthetic-admin";
+  const password = randomBytes(24).toString("hex");
+  if (limited) {
+    const url = new URL(process.env.DATABASE_URL);
+    url.username = "farm_app";
+    url.password = randomBytes(32).toString("hex");
+    await require("../scripts/farm-provision.cjs").provision(
+      db,
+      url.password,
+      name,
+      password,
+      false,
+    );
+    process.env.DATABASE_URL = url.href;
+    console.log(
+      "Temporary restricted role and audited admin created together.",
+    );
+  }
+  Object.assign(process.env, {
+    AUTH_URL: origin,
+    AUTH_SECRET: randomBytes(32).toString("hex"),
+    NEXT_TELEMETRY_DISABLED: "1",
+    NODE_ENV: "production",
+  });
+  const app = require("next")({
+    dev: false,
+    hostname: "127.0.0.1",
+    port: 3000,
+  });
+  const server = http.createServer(app.getRequestHandler());
+  const cookies = new Map();
+  async function request(path, body) {
+    const response = await fetch(origin + path, {
+      redirect: "manual",
+      signal: AbortSignal.timeout(30000),
+      headers: {
+        origin,
+        cookie: [...cookies.values()].join("; "),
+        ...(body instanceof URLSearchParams
+          ? { "X-Auth-Return-Redirect": "1" }
+          : body
+            ? { "content-type": "application/json" }
+            : {}),
+      },
+      method: body ? "POST" : "GET",
+      body,
+    });
+    for (const line of response.headers.getSetCookie()) {
+      const pair = line.split(";")[0];
+      const key = pair.split("=")[0];
+      if (pair === key + "=" || /max-age=0/i.test(line)) cookies.delete(key);
+      else cookies.set(key, pair);
+    }
+    return response;
+  }
+  async function auth(action, values = {}) {
+    const { csrfToken } = await (await request("/api/auth/csrf")).json();
+    assert.ok(csrfToken);
+    return request(
+      "/api/auth/" + action,
+      new URLSearchParams({
+        csrfToken,
+        callbackUrl: origin,
+        ...values,
+      }),
+    );
+  }
+  try {
+    await app.prepare();
+    await new Promise((resolve, reject) =>
+      server.once("error", reject).listen(3000, "127.0.0.1", resolve),
+    );
+    const home = async () => (await request("/")).text();
+    const records = () => request("/api/farm");
+    if (!limited)
+      assert.ok((await home()).includes("Farm access is unavailable"));
+    assert.equal((await records()).status, 401);
+    const bootstrap = () =>
+      db.$transaction((tx) =>
+        applyAdmin(tx, "bootstrap", name, password, target, "local-test"),
+      );
+    if (!limited) await bootstrap();
+    await assert.rejects(bootstrap);
+    assert.equal(await db.user.count(), 1);
+    assert.equal(await db.auditLog.count(), 1);
+    assert.ok((await home()).includes("Welcome back"));
+    await auth("callback/credentials", { name, password: password + "x" });
+    assert.equal((await records()).status, 401);
+    console.log(
+      "First admin audited, duplicate blocked, sign-in form rendered, anonymous and wrong password denied.",
+    );
+    await auth("callback/credentials", { name, password });
+    const r = await records();
+    assert.equal(r.status, 200);
+    const payload = await r.json();
+    assert.equal(payload.user.role, "Administrator");
+    assert.ok(!JSON.stringify(payload).includes('"hash":'));
+    assert.ok((await home()).includes("Opening farm records"));
+    const id = randomUUID();
+    const body = JSON.stringify({
+      action: "save",
+      k: "rooms",
+      revision: payload.revision,
+      rows: [
+        {
+          id,
+          name: "Synthetic Room",
+          capacity: "10",
+          status: "Available",
+          notes: "",
+        },
+      ],
+    });
+    assert.equal((await request("/api/farm", body)).status, 200);
+    assert.equal((await (await records()).json()).data.rooms[0].id, id);
+    assert.equal(await db.room.count({ where: { id } }), 1);
+    await auth("signout");
+    assert.equal((await records()).status, 401);
+    assert.equal((await request("/api/farm", body)).status, 401);
+    assert.ok((await home()).includes("Welcome back"));
+    console.log(
+      "Admin session 200, workspace rendered, room saved and read, signed-out GET and POST 401.",
+    );
+  } finally {
+    cookies.clear();
+    server.closeAllConnections();
+    server.close();
+    await app.close();
+  }
+};

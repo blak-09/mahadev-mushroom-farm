@@ -2,6 +2,46 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import Excel from "exceljs";
 import { adminTarget, plan } from "../scripts/admin-policy";
+import { prismaConnection, validSupabaseTarget } from "../lib/supabase";
+import { configured as runtimeConfigured } from "../lib/security";
+test("Supabase app configuration refuses database owner credentials", () => {
+  const check = (role: string) => runtimeConfigured({
+    NODE_ENV: "test",
+    FARM_LOCAL: "1",
+    AUTH_SECRET: "x".repeat(32),
+    DATABASE_URL: "postgresql://" + role +
+      ":synthetic@example.pooler.supabase.com:5432/postgres?schema=farm&sslmode=require&sslaccept=strict",
+  });
+  assert.equal(check("postgres.example"), false);
+  assert.equal(check("postgres%2Eexample"), false);
+  assert.equal(check("supabase_admin"), false);
+  assert.equal(check("farm_app.example"), true);
+});
+test("Supabase session targets require strict TLS and a dedicated farm schema", () => {
+  const uri =
+    "postgresql://example.pooler.supabase.com:5432/postgres?schema=farm&sslmode=require&sslaccept=strict";
+  assert.equal(adminTarget(uri).schema, "farm");
+  const runtime = new URL(prismaConnection(uri)!);
+  assert.match(
+    runtime.searchParams.get("sslcert")!,
+    /prisma\/supabase-ca\.crt$/,
+  );
+  assert.equal(runtime.searchParams.get("sslaccept"), "strict");
+  assert.equal(
+    prismaConnection("postgresql://localhost/test"),
+    "postgresql://localhost/test",
+  );
+  for (const invalid of [
+    uri.replace("farm", "public"),
+    uri.replace("5432", "6543"),
+    uri.replace("strict", "accept_invalid_certs"),
+    uri + "&schema=public",
+  ]) {
+    assert.equal(validSupabaseTarget(new URL(invalid)), false);
+    assert.throws(() => prismaConnection(invalid));
+    assert.throws(() => adminTarget(invalid));
+  }
+});
 import { authenticate } from "../lib/login";
 import {
   encryptArchive,

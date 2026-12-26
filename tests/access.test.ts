@@ -310,10 +310,19 @@ test("backup table allowlist, key absence and denied restore leave data intact",
   assert.throws(() => validateTables({}));
   const { send, writes } = fixture(admin);
   assert.equal((await send("?backup")).status, 503);
-  assert.equal(
-    (await send("", { action: "restore", revision: 0, backup: {} })).status,
-    503,
-  );
+  const restore = () => send("", { action: "restore", revision: 0, backup: {} });
+  const previous = process.env.DATABASE_URL;
+  try {
+    delete process.env.DATABASE_URL;
+    assert.equal((await restore()).status, 403);
+    process.env.DATABASE_URL = "postgresql://example.pooler.supabase.com/postgres";
+    assert.equal((await restore()).status, 403);
+    process.env.DATABASE_URL = "postgresql://127.0.0.1/test";
+    assert.equal((await restore()).status, 503);
+  } finally {
+    if (previous === undefined) delete process.env.DATABASE_URL;
+    else process.env.DATABASE_URL = previous;
+  }
   assert.deepEqual(writes, []);
 });
 test("actual route modules deny unconfigured requests without a database connection", async () => {
