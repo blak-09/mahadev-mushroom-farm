@@ -8,7 +8,7 @@ const { applyAdmin } = require("./admin-policy.ts");
 
 // Send a SCRAM verifier instead of putting a clear password in SQL text.
 function verifier(password) {
-  if (!/^[a-f0-9]{64}$/.test(password)) throw Error();
+  if (!/^[A-Za-z0-9_-]{40,100}$/.test(password)) throw Error();
   const salt = randomBytes(16);
   const key = pbkdf2Sync(password, salt, 4096, 32, "sha256");
   const sign = (label) => createHmac("sha256", key).update(label).digest();
@@ -26,6 +26,7 @@ function verifier(password) {
 }
 
 async function provision(db, rolePassword, name, password, cloud = true) {
+  if (!/^[a-f0-9]{64}$/.test(rolePassword)) throw Error();
   await db.$transaction(
     async (tx) => {
       const [target] = await tx.$queryRaw`SELECT current_user::text AS actor,
@@ -48,6 +49,12 @@ async function provision(db, rolePassword, name, password, cloud = true) {
         if (access.exposed) throw Error();
       }
       await applyAdmin(tx, "bootstrap", name, password, target, "farm-owner");
+      await grantApp(tx, rolePassword);
+    },
+    { timeout: 60000 },
+  );
+}
+async function grantApp(tx, rolePassword) {
       // Static identifiers. The only interpolation is a generated base64 SCRAM verifier.
       await tx.$executeRawUnsafe(
         "CREATE ROLE farm_app LOGIN NOINHERIT NOCREATEDB NOCREATEROLE PASSWORD '" +
@@ -71,8 +78,5 @@ async function provision(db, rolePassword, name, password, cloud = true) {
       has_table_privilege('farm_app','farm."AuditLog"','DELETE') OR
       has_column_privilege('farm_app','farm."User"','hash','UPDATE') AS unsafe`;
       if (checks.unsafe) throw Error();
-    },
-    { timeout: 60000 },
-  );
 }
-module.exports = { provision };
+module.exports = { provision, grantApp };

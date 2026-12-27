@@ -227,6 +227,25 @@ async function main() {
       console.log(
         "Application archive round trip restored complete expense rows using public test vector.",
       );
+      const { copyFarm } = require("../scripts/farm-copy.cjs");
+      const destination = new PrismaClient();
+      try {
+        await destination.$executeRawUnsafe("CREATE SCHEMA synthetic_copy");
+        const sql = fs.readFileSync("prisma/migrations/0001_initial/migration.sql", "utf8");
+        await destination.$transaction(async tx => {
+          await tx.$executeRawUnsafe("SET LOCAL search_path TO synthetic_copy");
+          for (const statement of sql.split(";").slice(1))
+            if (statement.trim()) await tx.$executeRawUnsafe(statement);
+        });
+        const copy = finish => copyFarm(db, destination, finish, "synthetic_copy");
+        await assert.rejects(copy(() => { throw Error("test rollback"); }), /test rollback/);
+        await copy(() => {});
+        await assert.rejects(copy(() => {}), /transfer check failed/);
+        const [row] = await destination.$queryRawUnsafe(
+          'SELECT nextval(\'synthetic_copy."AuditLog_id_seq"\') AS next');
+        assert.equal(row.next, 3n);
+        console.log("Farm transfer verified, including rollback, sequence and overwrite refusal.");
+      } finally { await destination.$disconnect(); }
     }
   } finally {
     await db.$disconnect();

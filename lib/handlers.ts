@@ -3,6 +3,7 @@ import { inspectXlsx } from "./xlsx-safety";
 import type { PrismaClient } from "@prisma/client";
 import {
   authorize,
+  netlifyHost,
   Actor,
   trusted,
   boundedJson,
@@ -137,6 +138,7 @@ const revision = async (t: any) =>
 
 function localRestore() {
   return (
+    !netlifyHost() &&
     !process.env.VERCEL &&
     !process.env.VERCEL_ENV &&
     process.env.FARM_LOCAL === "1" &&

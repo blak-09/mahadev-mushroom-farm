@@ -1,4 +1,9 @@
 import { validSupabaseTarget } from "./supabase";
+import { farmNeonTarget } from "./neon";
+export function netlifyHost(env: NodeJS.ProcessEnv = process.env) {
+  return !!env.NETLIFY || !!env.NETLIFY_DEV || !!env.NETLIFY_PREVIEW_SERVER ||
+    ["netlify-production", "blocked"].includes(process.env.FARM_BUILD_TARGET ?? "");
+}
 export type Actor = {
   id: string;
   name: string;
@@ -14,7 +19,7 @@ export class Denied extends Error {
   }
 }
 export function origin(env: NodeJS.ProcessEnv = process.env) {
-  const hosted = !!env.VERCEL || !!env.VERCEL_ENV || env.FARM_LOCAL !== "1";
+  const hosted = netlifyHost(env) || !!env.VERCEL || !!env.VERCEL_ENV || env.FARM_LOCAL !== "1";
   const value = env.AUTH_URL || (!hosted ? "http://127.0.0.1:3000" : "");
   try {
     const url = new URL(value);
@@ -43,6 +48,14 @@ export function configured(env: NodeJS.ProcessEnv = process.env) {
   try {
     const db = new URL(env.DATABASE_URL);
     if (!validSupabaseTarget(db)) return false;
+    if (netlifyHost(env)) {
+      return process.env.FARM_BUILD_TARGET === "netlify-production" &&
+        env.NODE_ENV === "production" && (!env.CONTEXT || env.CONTEXT === "production") &&
+        !env.VERCEL && !env.VERCEL_ENV && !env.NETLIFY_DEV && !env.NETLIFY_PREVIEW_SERVER &&
+        !env.FARM_LOCAL && !env.FARM_LOCAL_SHELL && !env.FARM_ALLOW_ISOLATED_PREVIEW &&
+        farmNeonTarget(db);
+    }
+    if (/\.neon\.tech\.?$/i.test(db.hostname) && !farmNeonTarget(db)) return false;
     // Owner credentials belong only in the offline database tools.
     if (/\.(supabase\.co|supabase\.com)\.?$/i.test(db.hostname)) {
       const user = decodeURIComponent(db.username);

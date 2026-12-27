@@ -4,6 +4,41 @@ import Excel from "exceljs";
 import { adminTarget, plan } from "../scripts/admin-policy";
 import { prismaConnection, validSupabaseTarget } from "../lib/supabase";
 import { configured as runtimeConfigured } from "../lib/security";
+import { farmEndpoint } from "../lib/neon";
+test("Netlify accepts only a production build with the exact Farm Neon endpoint and limited role", () => {
+  const previous = process.env.FARM_BUILD_TARGET;
+  const url = new URL("postgresql://" + farmEndpoint + ":5432/neondb");
+  url.username = "farm_app";
+  url.password = "synthetic";
+  url.search = "schema=farm&sslmode=require&sslaccept=strict&connection_limit=2&connect_timeout=15";
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: "production", AUTH_URL: "https://farm.example.invalid",
+    AUTH_SECRET: "x".repeat(32), DATABASE_URL: url.href,
+  };
+  try {
+    process.env.FARM_BUILD_TARGET = "blocked";
+    assert.equal(runtimeConfigured(env), false);
+    process.env.FARM_BUILD_TARGET = "netlify-production";
+    assert.equal(runtimeConfigured(env), true);
+    for (const change of [
+      { CONTEXT: "deploy-preview" }, { CONTEXT: "branch-deploy" },
+      { FARM_LOCAL: "1" }, { FARM_ALLOW_ISOLATED_PREVIEW: "yes" }, { VERCEL_ENV: "production" },
+      { AUTH_URL: "http://127.0.0.1:3000" }, { AUTH_SECRET: "" },
+      { DATABASE_URL: undefined }, { DATABASE_URL: url.href.replace("farm_app", "postgres") },
+      { DATABASE_URL: url.href.replace(farmEndpoint, "unrelated.neon.tech") },
+      { DATABASE_URL: url.href.replace("neondb", "other") },
+      { DATABASE_URL: url.href + "&schema=farm" },
+      { DATABASE_URL: url.href.replace("5432", "6543") },
+      { DATABASE_URL: url.href.replace("schema=farm", "schema=public") },
+      { DATABASE_URL: url.href.replace("strict", "accept_invalid_certs") },
+      { DATABASE_URL: url.href.replace("farm_app", "neondb_owner") },
+      { DATABASE_URL: url.href + "&options=unsafe" },
+    ]) assert.equal(runtimeConfigured({ ...env, ...change }), false);
+  } finally {
+    if (previous === undefined) delete process.env.FARM_BUILD_TARGET;
+    else process.env.FARM_BUILD_TARGET = previous;
+  }
+});
 test("Supabase app configuration refuses database owner credentials", () => {
   const check = (role: string) => runtimeConfigured({
     NODE_ENV: "test",

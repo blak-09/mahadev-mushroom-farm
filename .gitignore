@@ -8,6 +8,8 @@ public/univer.*
 test-results/
 
 .vercel/
+.netlify/
+prisma/netlify.generated.prisma
 .audit-build/
 *.env
 *.key
