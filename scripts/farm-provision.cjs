@@ -54,13 +54,36 @@ async function provision(db, rolePassword, name, password, cloud = true) {
     { timeout: 60000 },
   );
 }
-async function grantApp(tx, rolePassword) {
+async function grantApp(tx, rolePassword, neon = false) {
+  if (neon) {
+    // Neon rejects client-side SCRAM verifiers at COMMIT. Keep the password
+    // out of statement text and results. Only the TLS-protected bind carries it.
+    if (!/^[A-Za-z0-9_-]{40,100}$/.test(rolePassword)) throw Error();
+    const [logging] = await tx.$queryRawUnsafe(`SELECT
+      current_setting('log_parameter_max_length_on_error') = '0' AND
+      (current_setting('log_parameter_max_length') = '0' OR
+       (current_setting('log_statement') = 'none' AND
+        current_setting('log_min_duration_statement') = '-1' AND
+        current_setting('log_min_duration_sample') = '-1' AND
+        current_setting('log_transaction_sample_rate') = '0')) AS safe`);
+    if (!logging.safe) throw Error("Unsafe statement logging");
+    await tx.$queryRaw`SELECT length(set_config('farm.setup_value', ${rolePassword}, true)) AS size`;
+    await tx.$executeRawUnsafe(`DO $setup$
+      BEGIN
+        EXECUTE format('CREATE ROLE farm_app LOGIN NOINHERIT NOCREATEDB NOCREATEROLE PASSWORD %L',
+                       current_setting('farm.setup_value'));
+        PERFORM set_config('farm.setup_value', '', true);
+      EXCEPTION WHEN OTHERS THEN
+        RAISE EXCEPTION 'Unable to create restricted Farm role';
+      END $setup$`);
+  } else {
   // Static identifiers. The only interpolation is a generated base64 SCRAM verifier.
   await tx.$executeRawUnsafe(
     "CREATE ROLE farm_app LOGIN NOINHERIT NOCREATEDB NOCREATEROLE PASSWORD '" +
       verifier(rolePassword) +
       "'",
   );
+  }
   await tx.$executeRaw`GRANT USAGE ON SCHEMA farm TO farm_app`;
   await tx.$executeRaw`GRANT USAGE ON SEQUENCE farm."AuditLog_id_seq" TO farm_app`;
   await tx.$executeRaw`GRANT SELECT, INSERT ON farm."AuditLog", farm."Attachment",
@@ -79,7 +102,9 @@ async function grantApp(tx, rolePassword) {
       has_column_privilege('farm_app','farm."User"','hash','UPDATE') AS unsafe`;
   if (checks.unsafe) throw Error();
 }
-async function newFarm(tx, [admin, staff], password, database) {
+async function newFarm(tx, [admin, staff], password, database, stage = () => {}) {
+  stage("identity");
+  await tx.$executeRawUnsafe('SET LOCAL search_path TO farm');
   const [state] = await tx.$queryRawUnsafe(`SELECT current_user::text AS actor,
     current_database() AS db,current_schema()::text AS ns,
     (SELECT count(*)::int FROM pg_tables WHERE schemaname='farm') AS tables,
@@ -97,6 +122,7 @@ async function newFarm(tx, [admin, staff], password, database) {
     staff.pass === admin.pass
   )
     throw Error();
+  stage("models");
   const models = require("@prisma/client").Prisma.ModelName;
   if (Object.keys(models).length !== 18) throw Error();
   // A single round trip avoids a separate network wait for every table.
@@ -104,7 +130,9 @@ async function newFarm(tx, [admin, staff], password, database) {
   if (names.some(name => !/^[A-Za-z]+$/.test(name))) throw Error();
   const [presence] = await tx.$queryRawUnsafe("SELECT EXISTS (" +
     names.map(name => 'SELECT 1 FROM farm."' + name + '"').join(" UNION ALL ") + ") AS populated");
+  stage("empty-check");
   if (presence.populated) throw Error();
+  stage("admin");
   await applyAdmin(
     tx,
     "bootstrap",
@@ -113,6 +141,7 @@ async function newFarm(tx, [admin, staff], password, database) {
     { database, schema: "farm" },
     "farm-owner",
   );
+  stage("staff");
   const actor = await tx.user.findUniqueOrThrow({
     where: { name: admin.name },
     select: { id: true },
@@ -128,6 +157,8 @@ async function newFarm(tx, [admin, staff], password, database) {
   await tx.auditLog.create({
     data: { userId: actor.id, action: "offline-staff", target: user.id },
   });
-  await grantApp(tx, password);
+  stage("permissions");
+  await grantApp(tx, password, true);
+  stage("commit");
 }
 module.exports = { provision, grantApp, newFarm };

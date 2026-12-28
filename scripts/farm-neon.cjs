@@ -18,6 +18,14 @@ async function ask(input, output, label, visible) {
   return fields.shift();
 }
 let phase = "preflight";
+let step = "start";
+const diagnostic = path.join(process.env.LOCALAPPDATA || "", "MahadevFarm", "winter-night-07353211", "setup-check.txt");
+function recordStep(value) {
+  step = value;
+  if (form) {
+    try { fs.writeFileSync(diagnostic, value); } catch {}
+  }
+}
 async function run() {
   process.chdir(path.resolve(__dirname, ".."));
   const fresh = process.argv[2] === "--new-farm";
@@ -188,6 +196,7 @@ async function run() {
     let digest;
     if (fresh) {
       phase = "new accounts and permissions";
+      recordStep("transaction");
       await owner.$transaction(
         async (tx) => {
           await require("./farm-provision.cjs").newFarm(
@@ -195,6 +204,7 @@ async function run() {
             accounts,
             pw,
             "neondb",
+            recordStep,
           );
         },
         { timeout: 90000, maxWait: 20000 },
@@ -202,9 +212,10 @@ async function run() {
     } else
       digest = await copyFarm(source, owner, async (tx) => {
         check((await tx.user.count(admin)) > 0);
-        await grantApp(tx, pw);
+        await grantApp(tx, pw, true);
       });
     phase = "post-commit verification (do not rerun)";
+    recordStep("verify");
     dest.username = "farm_app";
     dest.password = pw;
     check(farmNeonTarget(dest));
@@ -221,6 +232,7 @@ async function run() {
       }
     } else check((await fingerprint(app, "farm")) === digest);
     check((await app.user.count(admin)) > 0);
+    recordStep("complete");
     console.log(
       "COMPLETE: verified private logins and restricted database access.",
     );
@@ -230,6 +242,15 @@ async function run() {
 }
 run()
   .catch((error) => {
+    const kind = ["Error", "TypeError", "ReferenceError", "PrismaClientValidationError",
+      "PrismaClientKnownRequestError", "PrismaClientUnknownRequestError"].includes(error?.name)
+      ? error.name : "other";
+    const tag = [error?.code, error?.errorCode, error?.meta?.code]
+      .filter(x => typeof x === "string" && /^(?:P\d{4}|[0-9A-Z]{5})$/.test(x)).join(" ");
+    const reason = /entropy|password is too weak|password strength/i.test(error?.message || "")
+      ? " weak-password" : /only supports being given plaintext/i.test(error?.message || "")
+        ? " verifier-rejected" : "";
+    recordStep(step + " " + kind + " " + tag + reason);
     const code =
       error?.errorCode ||
       error?.code ||
