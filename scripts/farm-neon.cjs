@@ -1,7 +1,6 @@
 // One-time Windows operator command. No passwords in arguments, files or output.
 const fs = require("node:fs");
 const path = require("node:path");
-const { spawnSync } = require("node:child_process");
 const { copyFarm, fingerprint, check } = require("./farm-copy.cjs");
 const ask = require("./masked-input.cjs");
 let phase = "preflight";
@@ -160,28 +159,7 @@ async function run() {
     }
     console.log("Applying schema and checking records. Please wait.");
     phase = "schema";
-    const r = spawnSync(
-      process.execPath,
-      [
-        "node_modules/prisma/build/index.js",
-        "migrate",
-        "deploy",
-        "--schema",
-        "prisma/schema.prisma",
-      ],
-      {
-        stdio: "ignore",
-        windowsHide: true,
-        timeout: 120000,
-        env: {
-          ...process.env,
-          CHECKPOINT_DISABLE: "1",
-          PRISMA_HIDE_UPDATE_MESSAGE: "1",
-          DATABASE_URL: dest.href,
-        },
-      },
-    );
-    check(r.status === 0);
+    await require("./farm-schema.cjs")(owner, dest.href, fresh);
     const [tables] = await owner.$queryRawUnsafe(
       "SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='farm'",
     );

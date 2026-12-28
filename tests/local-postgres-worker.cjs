@@ -54,6 +54,16 @@ async function main() {
     );
     if (mode === "empty" || mode === "login-empty") {
       assert.equal(rows.length, 0);
+      if (mode === "login-empty" && process.env.FARM_TEST_BASELINE === "1") {
+        await client.query("CREATE SCHEMA farm");
+        await client.query("SET search_path TO farm");
+        await client.query(fs.readFileSync("prisma/migrations/0001_initial/migration.sql", "utf8"));
+        const owner = new PrismaClient();
+        try {
+          await require("../scripts/farm-schema.cjs")(owner, target.href, true);
+          console.log("Initial schema verified and baselined.");
+        } finally { await owner.$disconnect(); }
+      }
       return;
     }
     assert.equal(rows.length, 19);
