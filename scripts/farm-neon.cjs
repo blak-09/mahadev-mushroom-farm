@@ -2,7 +2,21 @@
 const fs = require("node:fs");
 const path = require("node:path");
 const { copyFarm, fingerprint, check } = require("./farm-copy.cjs");
-const ask = require("./masked-input.cjs");
+const masked = require("./masked-input.cjs");
+const form = process.argv[3] === "--form";
+let fields;
+async function ask(input, output, label, visible) {
+  if (!form) return masked(input, output, label, visible);
+  if (!fields) {
+    check(process.argv[2] === "--new-farm" && !input.isTTY && !output.isTTY);
+    const payload = fs.readFileSync(0, "utf8").replace(/^\uFEFF/, "");
+    check(payload.length < 8192);
+    fields = JSON.parse(payload);
+    check(Array.isArray(fields) && fields.length === 9 && fields.every(v => typeof v === "string"));
+  }
+  check(fields.length > 0);
+  return fields.shift();
+}
 let phase = "preflight";
 async function run() {
   process.chdir(path.resolve(__dirname, ".."));
@@ -94,7 +108,7 @@ async function run() {
       } catch (error) {
         await owner.$disconnect();
         owner = undefined;
-        if (error.errorCode !== "P1000") throw error;
+        if (form || error.errorCode !== "P1000") throw error;
         console.log(
           "Owner login rejected. Check the Neon production project and role.",
         );
@@ -118,7 +132,7 @@ async function run() {
     );
     check(tables.n === 19);
     await owner.$disconnect();
-    console.log("18 Farm tables and migration verified.");
+    console.log("Schema OK. Accounts are NOT created yet.");
     phase = "app password";
     console.log(
       "Owner verified. Create a different random password in your password manager.",
@@ -166,6 +180,7 @@ async function run() {
         }
       }
     }
+    if (form) check(fields.length === 0);
     console.log("Checking records and permissions. Please wait.");
     phase = "owner reconnect";
     await owner.$connect();
@@ -182,7 +197,7 @@ async function run() {
             "neondb",
           );
         },
-        { timeout: 60000 },
+        { timeout: 90000, maxWait: 20000 },
       );
     } else
       digest = await copyFarm(source, owner, async (tx) => {
@@ -207,7 +222,7 @@ async function run() {
     } else check((await fingerprint(app, "farm")) === digest);
     check((await app.user.count(admin)) > 0);
     console.log(
-      "Verified all 18 tables, active admin and limited runtime connection. Source unchanged.",
+      "COMPLETE: verified private logins and restricted database access.",
     );
   } finally {
     for (const db of [source, owner, app]) if (db) await db.$disconnect();

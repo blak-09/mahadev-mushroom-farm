@@ -99,8 +99,12 @@ async function newFarm(tx, [admin, staff], password, database) {
     throw Error();
   const models = require("@prisma/client").Prisma.ModelName;
   if (Object.keys(models).length !== 18) throw Error();
-  for (const name of Object.keys(models))
-    if (await tx[name[0].toLowerCase() + name.slice(1)].count()) throw Error();
+  // A single round trip avoids a separate network wait for every table.
+  const names = Object.keys(models);
+  if (names.some(name => !/^[A-Za-z]+$/.test(name))) throw Error();
+  const [presence] = await tx.$queryRawUnsafe("SELECT EXISTS (" +
+    names.map(name => 'SELECT 1 FROM farm."' + name + '"').join(" UNION ALL ") + ") AS populated");
+  if (presence.populated) throw Error();
   await applyAdmin(
     tx,
     "bootstrap",
