@@ -61,6 +61,14 @@ async function main() {
         const owner = new PrismaClient();
         try {
           await require("../scripts/farm-schema.cjs")(owner, target.href, true);
+            await owner.$disconnect();
+            await owner.$connect();
+            await require("../scripts/farm-schema.cjs")(owner, target.href, true);
+            await assert.rejects(require("../scripts/farm-schema.cjs")({
+              $queryRawUnsafe: async sql => sql.includes("to_regclass") ?
+                [{ total: 19, tracked: true }] :
+                [{ migration_name: "0001_initial", finished_at: new Date(), checksum: "wrong" }],
+            }, target.href, true), /Migration verification failed/);
           console.log("Initial schema verified and baselined.");
         } finally { await owner.$disconnect(); }
       }

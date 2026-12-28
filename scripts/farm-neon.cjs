@@ -110,6 +110,15 @@ async function run() {
         meta.fresh &&
         meta.clean,
     );
+    phase = "schema";
+    console.log("Checking the Farm schema...");
+    await require("./farm-schema.cjs")(owner, dest.href, fresh);
+    const [tables] = await owner.$queryRawUnsafe(
+      "SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='farm'",
+    );
+    check(tables.n === 19);
+    await owner.$disconnect();
+    console.log("18 Farm tables and migration verified.");
     phase = "app password";
     console.log(
       "Owner verified. Create a different random password in your password manager.",
@@ -157,13 +166,9 @@ async function run() {
         }
       }
     }
-    console.log("Applying schema and checking records. Please wait.");
-    phase = "schema";
-    await require("./farm-schema.cjs")(owner, dest.href, fresh);
-    const [tables] = await owner.$queryRawUnsafe(
-      "SELECT count(*)::int AS n FROM pg_tables WHERE schemaname='farm'",
-    );
-    check(tables.n === 19);
+    console.log("Checking records and permissions. Please wait.");
+    phase = "owner reconnect";
+    await owner.$connect();
     phase = "copy and permission checks";
     let digest;
     if (fresh) {
