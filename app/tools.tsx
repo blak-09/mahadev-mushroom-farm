@@ -1,4 +1,8 @@
-import { inspectXlsx } from "../lib/xlsx-safety";
+import { readSheet } from "../lib/read-sheet";
+import { Masters } from "./masters";
+import { masters, values, norm } from "../lib/masters";
+import { isExpenseSheet, templateRow } from "../lib/expense-sheet";
+import { choices } from "../lib/farm";
 import { useEffect, useRef, useState } from "react";
 import {
   Plus,
@@ -554,10 +558,15 @@ export function Admin() {
         {page === "templates" ? "Report defaults" : "Company preferences"}
       </h3>
       <p>INR · Asia/Kolkata · DD-MM-YYYY · kg · April–March</p>
+      {page === "settings" && <Masters c={config} set={set} />}
       {page === "templates" && <LayoutEditor config={config} set={set} />}
       <div className="settings">
         {Object.keys(defaults)
-          .filter((x) => template.includes(x) === (page === "templates"))
+          .filter(
+            (x) =>
+              !Object.hasOwn(masters, x) &&
+              template.includes(x) === (page === "templates"),
+          )
           .map((x) => {
             const opts: Record<string, string[]> = {
               orientation: ["Landscape", "Portrait"],
@@ -674,7 +683,7 @@ function LayoutEditor({ config, set }: { config: Row; set: (r: Row) => void }) {
   );
 }
 export function ImportSheet() {
-  const { run, raw, notify, go, edit } = useFarm();
+  const { run, raw, notify, go, edit, admin, c } = useFarm();
   const source = useRef<any>(null);
   const [file, set] = useState<File>(),
     [sheet, choose] = useState(""),
@@ -682,19 +691,24 @@ export function ImportSheet() {
     [k, type] = useState("sales"),
     [mapping, map] = useState<Row>({}),
     [date, pick] = useState(today),
+    [classification, classify] = useState(""),
     [warning, warn] = useState("");
   if (!edit) return <p>Import requires an accountant or administrator.</p>;
   async function open(f: File) {
     try {
+      set(undefined);
+      load({});
+      classify("");
       if (f.size > 2500000 || !f.name.toLowerCase().endsWith(".xlsx"))
         throw Error("Select an XLSX under 2.5 MB");
       const bytes = await f.arrayBuffer();
-      await inspectXlsx(new Uint8Array(bytes));
-      const Excel = (await import("exceljs")).default,
-        b = new Excel.Workbook();
-      await b.xlsx.load(bytes);
+      const { b, drawings } = await readSheet(bytes);
       const result: Record<string, string[][]> = Object.create(null),
         warnings = new Set<string>();
+      if (drawings)
+        warnings.add(
+          "Drawing objects omitted from preview. The original attachment is retained.",
+        );
       b.eachSheet((s) => {
         const a: string[][] = [];
         if (s.rowCount > 20000 || s.columnCount > 256)
@@ -716,7 +730,7 @@ export function ImportSheet() {
                   ? cell.text
                   : String(x ?? "").trim();
           });
-          a.push(cells);
+          a[row.number - 1] = cells;
         });
         result[s.name] = a;
       });
@@ -724,6 +738,7 @@ export function ImportSheet() {
       set(f);
       load(result);
       choose(b.worksheets[0].name);
+      if (isExpenseSheet(result[b.worksheets[0].name])) type("expenses");
       map({});
       warn([...warnings].join(" "));
     } catch (e: any) {
@@ -731,17 +746,32 @@ export function ImportSheet() {
     }
   }
   const matrix = sheets[sheet] || [],
+    template = isExpenseSheet(matrix),
     cols = [
       ...(k === "sales" ? ["date"] : []),
       ...fields[k]
         .split(" ")
-        .filter((x) => !["amount", "pending", "net", "attachment"].includes(x)),
+        .filter(
+          (x) =>
+            !["amount", "pending", "net", "attachment", "sourceRow"].includes(
+              x,
+            ),
+        ),
     ];
   const keys = k === "sales" ? fields.sales.split(" ") : fields[k].split(" ");
   const header = matrix.find((r) =>
-    r.some((x) => /party name|expense category|gross wt/i.test(x)),
+    r?.some((x) => /party name|expense category|gross wt/i.test(x)),
   );
   const index = (x: string) => {
+    if (
+      mapping[x] == null &&
+      k === "sales" &&
+      header?.some((v) => v === "Party Name")
+    ) {
+      if (!header.includes("Date") && x === "date") return -1;
+      if (x === "batch" || x === "stage")
+        return keys.indexOf(x) + (header[0] === "Date" ? 1 : 0);
+    }
     if (mapping[x] != null) return +mapping[x];
     const found = header?.findIndex(
       (v) =>
@@ -758,8 +788,45 @@ export function ImportSheet() {
     rows: Row[] = [],
     d: Data = { ...raw, [k]: [...raw[k]] };
   matrix.forEach((a, i) => {
+    if (template) {
+      if (i < 6) return;
+      if (i >= 506) {
+        if (a[1] && /^\d{4}-\d\d-\d\d$/.test(a[1]) && a[6])
+          errors.push("Row " + (i + 1) + " · Split templates over 500 entries");
+        return;
+      }
+      try {
+        const r = templateRow(a, sheet, i + 1, classification);
+        if (!r) return;
+        if (k !== "expenses") throw Error("Select Expenses");
+        if (r.vendor && !raw.suppliers.some((s) => s.name === r.vendor))
+          throw Error("Match the firm in Suppliers first");
+        const row = clean("expenses", r);
+        if (
+          d.expenses.some((y) =>
+            [
+              "date",
+              "vendor",
+              "bill",
+              "category",
+              "description",
+              "qty",
+              "rate",
+            ].every((f) => (row[f] || "") === (y[f] || "")),
+          )
+        )
+          throw Error("Duplicate expense");
+        d.expenses.push(row);
+        rows.push(r);
+      } catch (e: any) {
+        errors.push("Row " + (i + 1) + " · " + e.message);
+      }
+      return;
+    }
     const first = a.filter(Boolean)[0] || "",
       heading = first.match(/(\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2})/);
+    if (k === "sales" && !a.slice(0, 6).some(Boolean) && !a[8] && !a[10])
+      return;
     if (/report|daily sales/i.test(first)) {
       if (heading) current = parseDate(heading[1]);
       return;
@@ -773,7 +840,10 @@ export function ImportSheet() {
       )
     )
       return;
-    const r: Row = { id: crypto.randomUUID() };
+    const r: Row = {
+      id: crypto.randomUUID(),
+      sourceRow: sheet + "!" + (i + 1),
+    };
     for (const x of cols) {
       let v = a[index(x)] || "";
       if (dateFields.includes(x) && known(v) && +v >= 1 && +v < 2958466)
@@ -786,6 +856,13 @@ export function ImportSheet() {
       r.batch;
     try {
       const x = clean(k, r);
+      if (k === "sales") {
+        if (!raw.customers.some((p) => p.name === x.party))
+          throw Error("Match Party Name in Customers");
+        const amount = a[index("amount")];
+        if (amount && (!known(amount) || Number(amount) !== Number(x.amount)))
+          throw Error("Amount does not match quantity × rate");
+      }
       if (
         d[k].some((y) =>
           [
@@ -888,32 +965,102 @@ export function ImportSheet() {
               external references before relying on the copy.
             </small>
           </div>
-          <h3>Map columns to post entries</h3>
-          <div className="settings mapping">
-            {cols.map((x) => (
-              <label key={x}>
-                {label[x]}
-                <select
-                  value={index(x)}
-                  onChange={(e) => map({ ...mapping, [x]: e.target.value })}
+          <h3>
+            {template
+              ? "Monthly expense template · B7:I506"
+              : "Map columns to post entries"}
+          </h3>
+          {template ? (
+            <>
+              <p>
+                Review every row before posting. Amount is recorded as 1 ×
+                amount. Payment remains unknown until verified. Split mixed
+                classifications into separate files.
+              </p>
+              <select
+                value={classification}
+                onChange={(e) => classify(e.target.value)}
+              >
+                <option value="">
+                  Select classification for these entries
+                </option>
+                {choices("expenses").treatment.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+              {admin && sheets["Dropdown Lists"] && (
+                <button
+                  onClick={() => {
+                    const value = { ...c };
+                    for (const [j, key] of [
+                      "category",
+                      "expenseType",
+                      "method",
+                    ].entries()) {
+                      const names = values(c[key]),
+                        used = new Set(
+                          [...names, ...values(c["inactive_" + key])].map(norm),
+                        );
+                      for (const row of sheets["Dropdown Lists"]) {
+                        const v = row?.[j]?.trim();
+                        if (v && !used.has(norm(v))) {
+                          if (v.includes(","))
+                            return notify("Review commas in dropdown names");
+                          names.push(v);
+                          used.add(norm(v));
+                        }
+                      }
+                      value[key] = names.join(",");
+                    }
+                    if (
+                      confirm(
+                        "Merge category, type and payment lists into company settings? No entries will be posted.",
+                      )
+                    )
+                      run({ action: "settings", value });
+                  }}
                 >
-                  <option value="-1">Skip</option>
-                  {Array.from(
-                    { length: Math.max(22, ...matrix.map((r) => r.length)) },
-                    (_, i) => (
-                      <option key={i} value={i}>
-                        {String.fromCharCode(65 + i)} · {header?.[i]}
-                      </option>
-                    ),
-                  )}
-                </select>
-              </label>
-            ))}
-          </div>
+                  Merge dropdown lists
+                </button>
+              )}
+            </>
+          ) : (
+            <div className="settings mapping">
+              {cols.map((x) => (
+                <label key={x}>
+                  {label[x]}
+                  <select
+                    value={index(x)}
+                    onChange={(e) => map({ ...mapping, [x]: e.target.value })}
+                  >
+                    <option value="-1">Skip</option>
+                    {Array.from(
+                      {
+                        length: Math.max(
+                          22,
+                          ...Array.from(matrix, (r) => r?.length || 0),
+                        ),
+                      },
+                      (_, i) => (
+                        <option key={i} value={i}>
+                          {String.fromCharCode(65 + i)} · {header?.[i]}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </label>
+              ))}
+            </div>
+          )}
           <div className="scroll">
             <table>
               <tbody>
-                {matrix.slice(0, 10).map((a, i) => (
+                {(template
+                  ? matrix
+                      .slice(5, 506)
+                      .filter((a, i) => i === 0 || a.slice(1, 9).some(Boolean))
+                  : matrix.slice(0, 10)
+                ).map((a, i) => (
                   <tr key={i}>
                     {Array.from(a, (x, j) => (
                       <td key={j}>{x}</td>
@@ -939,7 +1086,9 @@ export function ImportSheet() {
             )}
             <button
               className="primary"
-              disabled={!rows.length}
+              disabled={
+                !rows.length || !!errors.length || sheet === "Dropdown Lists"
+              }
               onClick={async () => {
                 if (
                   confirm("Post " + rows.length + " entries?") &&

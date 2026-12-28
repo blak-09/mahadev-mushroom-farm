@@ -1,3 +1,4 @@
+import { packTotal } from "./summary";
 import {
   Row,
   Data,
@@ -381,14 +382,11 @@ export function report(all: Data, k: string, f: Row): Table {
                     : r[x] || "",
       ),
     );
-    const mixed = a.some((r) => r.boxes && !known(r.boxes) && r.boxes !== "NA");
     totals = keys.map((x, i) =>
       i === 0
         ? "Total"
         : x === "boxes"
-          ? mixed
-            ? "Mixed"
-            : sum(a, x)
+          ? packTotal(a)
           : [
                 "qty",
                 "amount",

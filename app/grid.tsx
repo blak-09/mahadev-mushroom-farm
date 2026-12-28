@@ -37,7 +37,9 @@ import {
   enrich,
 } from "../lib/farm";
 import { report, Table, filterData, metrics } from "../lib/reports";
-import { salesSummary, packs } from "../lib/summary";
+import { masters, available, rateFor } from "../lib/masters";
+import { expenseKeys, expenseHeaders } from "../lib/expense-sheet";
+import { salesSummary, packs, packTotal } from "../lib/summary";
 import { Filters } from "./workspace";
 const daily = ["sales", "expenses", "harvest"];
 function usePager(count: number, reset: string) {
@@ -222,13 +224,13 @@ export function Grid() {
   } = useFarm();
   const isDay = daily.includes(k),
     invoice = ["sales", "expenses"].includes(k),
-    cols = fields[k].split(" "),
+    allCols = fields[k].split(" "),
     lock = state.history.find((h: any) => h.lockKey === k + ":" + day),
     locked = !edit || (!!lock && isDay);
   const list = raw[k].filter((r) => !isDay || r.date === day);
   function blank(): Row {
     const r: Row = { id: crypto.randomUUID() };
-    if (isDay || cols.includes("date")) r.date = day;
+    if (isDay || allCols.includes("date")) r.date = day;
     return r;
   }
   function original() {
@@ -248,7 +250,7 @@ export function Grid() {
     const old = baseline.get(r.id);
     return (
       !old ||
-      cols.some((x) => {
+      allCols.some((x) => {
         if (auto(x)) return false;
         const prev =
           k === "harvest" &&
@@ -267,6 +269,9 @@ export function Grid() {
     [busy, loading] = useState(false),
     [saved, status] = useState(""),
     [full, max] = useState(false);
+  const compact = k === "expenses" && !extra,
+    cols = compact ? expenseKeys : allCols;
+  const [widths, resize] = useState<Record<string, number>>({});
   const undo = useRef<Row[][]>([]),
     redo = useRef<Row[][]>([]),
     container = useRef<HTMLDivElement>(null);
@@ -350,9 +355,29 @@ export function Grid() {
     }
   }
   const auto = (x: string) =>
-    x === "net" || x === "pending" || (x === "amount" && invoice);
+    x === "serial" ||
+    x === "sourceRow" ||
+    x === "net" ||
+    x === "pending" ||
+    (x === "amount" && invoice);
   function write(a: Row[], i: number, x: string, v: string) {
-    if (!x || auto(x)) return;
+    if (compact && x === "date" && v !== day) {
+      notify("Switch to the matching day before entering expenses");
+      return;
+    }
+    if (x === "amount" && compact) {
+      while (!a[i]) a.push(blank());
+      if (a[i].qty && +a[i].qty !== 1)
+        return notify("Use details to change quantity and rate");
+      a[i] = { ...a[i], qty: v ? "1" : "", rate: v };
+      return;
+    }
+    if (
+      !x ||
+      auto(x) ||
+      (x === "status" && raw.payments.some((p) => p.invoice === a[i]?.id))
+    )
+      return;
     while (!a[i]) a.push(blank());
     const r = { ...a[i], [x]: v };
     if (x === "party")
@@ -388,27 +413,40 @@ export function Grid() {
     room: raw.rooms.map((x) => x.name),
     invoice: invoices.map((x) => x.id),
   };
-  for (const x of [
-    "category",
-    "method",
-    "packing",
-    "item",
-    "stage",
-    "destination",
-  ])
-    choicesFor[x] = c[x === "destination" ? "method" : x]
-      .split(",")
-      .map((s) => s.trim());
+  for (const key of [...Object.keys(masters), "destination"]) {
+    const recent = raw[k]
+      .slice()
+      .reverse()
+      .map((r) => r[key])
+      .filter(Boolean);
+    choicesFor[key] = available(
+      c,
+      key === "destination" ? "method" : key,
+      recent,
+    );
+  }
+  choicesFor.batch = raw.batches.map((b) => b.name + " " + b.room);
+
   const filled = (r: Row) =>
-    cols.some((x) => !auto(x) && x !== "date" && !!r[x]);
+    allCols.some((x) => !auto(x) && x !== "date" && !!r[x]);
   const receipts = Map.groupBy(raw.payments, (p) => p.invoice);
+  let serial = 0;
   const calc = rows.map((r) => {
     const a = { ...r };
+    if (compact && filled(r)) a.serial = String(++serial);
     if (invoice) {
       a.amount =
         known(r.qty) && known(r.rate) ? dec(r.qty).mul(r.rate).toFixed(2) : "";
       const later = sum(receipts.get(r.id) || [], "amount");
       if (r.status === "Paid") a.initial = a.amount;
+      if (+later && known(a.amount) && known(a.initial || 0)) {
+        const paid = dec(a.initial || 0).plus(later);
+        a.status = paid.gt(a.amount)
+          ? "Overpaid"
+          : paid.eq(a.amount)
+            ? "Paid"
+            : "Partially Paid";
+      }
       a.pending =
         (r.status && r.status !== "Unknown") || +later
           ? net(net(a.amount, a.initial || "0"), later)
@@ -427,6 +465,10 @@ export function Grid() {
   const { pager, start, size, setPage } = usePager(calc.length, k + day);
   async function save() {
     if (!valid.length) return notify("Enter at least one row");
+    if (k === "expenses" && valid.some((r) => !r.treatment)) {
+      toggle(true);
+      return notify("Select classification for every expense in details");
+    }
     const ids = new Set(valid.map((r) => r.id));
     if (list.some((x) => !ids.has(x.id)))
       return notify("Use the trash icon to delete saved rows.");
@@ -454,6 +496,14 @@ export function Grid() {
   const [i, j] = active,
     x = cols[j],
     selectId = String.fromCharCode(65 + j) + (i + 3);
+  const current = calc[i],
+    customer =
+      k === "sales" && raw.customers.find((p) => p.name === current?.party),
+    rate = customer && rateFor(c, raw.sales, current),
+    history = receipts.get(current?.id) || [],
+    balances = customer
+      ? enriched.sales.filter((s) => s.party === customer.name)
+      : [];
   const title =
     k === "sales"
       ? "Sales Report :- " + fmt(day)
@@ -606,15 +656,148 @@ export function Grid() {
           </button>
         </div>
       )}
+      {k === "expenses" && (
+        <div className="actions bar">
+          <b>Day {money(sum(valid, "amount"))}</b>
+          <span>
+            Saved month{" "}
+            {money(
+              sum(
+                raw.expenses.filter((r) => r.date.startsWith(day.slice(0, 7))),
+                "amount",
+              ),
+            )}
+          </span>
+          <button
+            onClick={() => {
+              focus([i, 0]);
+              toggle(!extra);
+            }}
+          >
+            {extra ? "Template" : "Show details"}
+          </button>
+          <button
+            disabled={dirty}
+            onClick={() =>
+              download(k, {
+                expenseMonth: day.slice(0, 7),
+                filter: {
+                  from: day.slice(0, 7) + "-01",
+                  to: new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0))
+                    .toISOString()
+                    .slice(0, 10),
+                },
+              })
+            }
+          >
+            Monthly Excel
+          </button>
+          {compact && current && !locked && (
+            <label>
+              Classification{" "}
+              <select
+                value={current.treatment || ""}
+                onChange={(e) => change(i, "treatment", e.target.value)}
+              >
+                <option value="">Choose for row {i + 3}</option>
+                {choices(k).treatment.map((v) => (
+                  <option key={v}>{v}</option>
+                ))}
+              </select>
+            </label>
+          )}
+        </div>
+      )}
+      {customer && (
+        <div className="actions bar">
+          <strong>{customer.name}</strong>
+          {customer.phone} · {customer.terms || "No terms recorded"} · Balance{" "}
+          {balances.some((s) => !known(s.pending))
+            ? "Unconfirmed"
+            : money(
+                dec(customer.opening || 0)
+                  .plus(sum(balances, "pending"))
+                  .toString(),
+              )}
+          {rate && (
+            <button
+              disabled={locked}
+              onClick={() => change(i, "rate", rate.rate)}
+            >
+              {rate.label} {money(rate.rate)} · Apply
+            </button>
+          )}
+        </div>
+      )}
+      {invoice && admin && (
+        <details>
+          <summary>Manage choices</summary>
+          <div className="actions">
+            {[
+              k === "sales" ? "customers" : "suppliers",
+              "batches",
+              "rooms",
+              "settings",
+            ].map((key) => (
+              <button key={key} disabled={dirty} onClick={() => go(key)}>
+                {key === "settings" ? "Master data" : names[key]}
+              </button>
+            ))}
+            {dirty && <small>Save entries before leaving this sheet.</small>}
+          </div>
+        </details>
+      )}
+      {invoice && current && filled(current) && (
+        <div className="actions bar">
+          <span>
+            Row {i + 3} · Paid{" "}
+            {known(current.pending)
+              ? money(net(current.amount, current.pending))
+              : "Unconfirmed"}{" "}
+            · Due {money(current.pending)}
+          </span>
+          {history.map((p) => (
+            <small key={p.id}>
+              {fmt(p.date)} · {p.method} · {p.reference} · {money(p.amount)}{" "}
+              {p.notes}
+            </small>
+          ))}
+          {!locked && (
+            <button
+              onClick={() => {
+                const copy = {
+                  ...current,
+                  id: crypto.randomUUID(),
+                  status: "",
+                  initial: "",
+                  bill: "",
+                  method: "",
+                  attachment: "",
+                  sourceRow: "",
+                  due: "",
+                  pending: "",
+                };
+                const next = rows.slice();
+                next.splice(i + 1, 0, copy);
+                update(next);
+                setPage(Math.floor((i + 1) / size));
+                focus([i + 1, 0]);
+              }}
+            >
+              Duplicate row
+            </button>
+          )}
+        </div>
+      )}
       {pager}
       <div className="formula">
         <span>{selectId}</span>
         <em>fx</em>
         <input
           aria-label="Formula bar"
-          disabled={locked || auto(x)}
+          disabled={locked || auto(x) || (x === "status" && !!history.length)}
           value={
-            x === "amount" && invoice
+            x === "amount" && invoice && !compact
               ? "=ROUND(" +
                 (k === "sales" ? "H" + (i + 3) + "*I" : "G" + (i + 3) + "*I") +
                 (i + 3) +
@@ -642,7 +825,11 @@ export function Grid() {
             if (
               move[e.key] &&
               !e.altKey &&
-              (e.target as HTMLElement).tagName !== "SELECT"
+              (e.target as HTMLElement).tagName !== "SELECT" &&
+              !(
+                (e.target as HTMLInputElement).list &&
+                ["ArrowUp", "ArrowDown"].includes(e.key)
+              )
             ) {
               e.preventDefault();
               const [di, dj] = move[e.key];
@@ -658,6 +845,20 @@ export function Grid() {
             const s = e.clipboardData.getData("text/plain");
             if (!/[\t\n]/.test(s)) return;
             e.preventDefault();
+            if (
+              compact &&
+              s
+                .replace(/\r/g, "")
+                .trimEnd()
+                .split("\n")
+                .some((line) => {
+                  const value = line.split("\t")[1 - j];
+                  return value && parseDate(value.trim()) !== day;
+                })
+            )
+              return notify(
+                "Paste only the selected day or use Excel Import for a full month",
+              );
             const a = rows.slice();
             s.replace(/\r/g, "")
               .trimEnd()
@@ -676,7 +877,35 @@ export function Grid() {
             <tr>
               <th />
               {cols.map((x, j) => (
-                <th key={x}>{String.fromCharCode(65 + j)}</th>
+                <th
+                  key={x}
+                  style={{ position: "relative", minWidth: widths[x] }}
+                >
+                  {String.fromCharCode(65 + j)}
+                  <span
+                    className="resize-column"
+                    title="Drag to resize · double-click to reset"
+                    onDoubleClick={() => resize({ ...widths, [x]: 0 })}
+                    onPointerDown={(e) => {
+                      e.preventDefault();
+                      const el = e.currentTarget;
+                      el.setPointerCapture(e.pointerId);
+                      const width = el.parentElement!.offsetWidth,
+                        origin = e.clientX;
+                      el.onpointermove = (move) =>
+                        resize((w) => ({
+                          ...w,
+                          [x]: Math.max(
+                            72,
+                            Math.min(500, width + move.clientX - origin),
+                          ),
+                        }));
+                      el.onlostpointercapture = () => {
+                        el.onpointermove = null;
+                      };
+                    }}
+                  />
+                </th>
               ))}
               <th />
             </tr>
@@ -691,11 +920,13 @@ export function Grid() {
               <th>2</th>
               {cols.map((x) => (
                 <th key={x}>
-                  {x === "status" && invoice
-                    ? "Payment Status"
-                    : x === "qty" && k !== "sales"
-                      ? "Quantity"
-                      : label[x]}
+                  {compact
+                    ? expenseHeaders[expenseKeys.indexOf(x)]
+                    : x === "status" && invoice
+                      ? "Payment Status"
+                      : x === "qty" && k !== "sales"
+                        ? "Quantity"
+                        : label[x]}
                 </th>
               ))}
               <th />
@@ -708,13 +939,31 @@ export function Grid() {
                 <tr key={r.id}>
                   <th title={r.id}>{i + 3}</th>
                   {cols.map((x, j) => {
-                    const v = r[x] || "",
+                    const v =
+                        x === "batch" &&
+                        raw.batches.some((b) => b.name === r.batch)
+                          ? r.batch +
+                            " " +
+                            raw.batches.find((b) => b.name === r.batch)?.room
+                          : r[x] || "",
                       props = {
-                        "aria-label": label[x] + " " + (i + 3),
+                        style: widths[x] ? { width: widths[x] } : undefined,
+                        "aria-label":
+                          (compact ? expenseHeaders[j] : label[x]) +
+                          " " +
+                          (i + 3),
                         "data-pos": i + "-" + j,
                         onFocus: () => focus([i, j]),
-                        value: v,
-                        disabled: locked || auto(x),
+                        value:
+                          compact && x === "amount" && +r.qty === 1
+                            ? r.rate
+                            : v,
+                        disabled:
+                          locked ||
+                          (x === "status" && !!receipts.get(r.id)?.length) ||
+                          (compact && x === "amount"
+                            ? !!r.qty && +r.qty !== 1
+                            : auto(x)),
                         onChange: (e: any) => change(i, x, e.target.value),
                       };
                     return (
@@ -752,11 +1001,17 @@ export function Grid() {
                             )}
                           </div>
                         ) : choicesFor[x] &&
-                          !["packing", "item", "category", "stage"].includes(
-                            x,
-                          ) ? (
+                          [
+                            "status",
+                            "movement",
+                            "treatment",
+                            "invoice",
+                          ].includes(x) ? (
                           <select {...props}>
                             <option value="">—</option>
+                            {v && !choicesFor[x].includes(v) && (
+                              <option value={v}>{v}</option>
+                            )}
                             {choicesFor[x].map((y) => {
                               const b = raw.batches.find((b) => b.name === y),
                                 p = invoices.find((r) => r.id === y);
@@ -780,7 +1035,10 @@ export function Grid() {
                             {...props}
                             type={dateFields.includes(x) ? "date" : "text"}
                             list={choicesFor[x] ? "options" + x : undefined}
-                            style={{ textAlign: known(v) ? "right" : "left" }}
+                            style={{
+                              ...props.style,
+                              textAlign: known(v) ? "right" : "left",
+                            }}
                           />
                         )}
                       </td>
@@ -819,11 +1077,8 @@ export function Grid() {
                 <td key={x} className={x}>
                   {i === 0
                     ? "Total"
-                    : x === "boxes" &&
-                        valid.some(
-                          (r) => r.boxes && !known(r.boxes) && r.boxes !== "NA",
-                        )
-                      ? "Mixed"
+                    : x === "boxes"
+                      ? packTotal(valid)
                       : valid.length &&
                           [
                             "boxes",

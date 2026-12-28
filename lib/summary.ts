@@ -12,38 +12,73 @@ export function salesSummary(a: Row[]) {
     batch: ranks("batch")[0],
   };
 }
-export function packs(a: Row[]) {
-  const totals: Record<string, number> = {};
-  function add(name: string, n: number) {
-    totals[name] = (totals[name] || 0) + n;
-  }
-  for (const r of a) {
-    const parts = (r.packing || "").split("+");
-    if (known(r.boxes))
-      add(
-        /peti/i.test(parts[0])
-          ? "Peti"
-          : /plastic/i.test(parts[0])
-            ? "Plastic"
-            : "Boxes",
-        Number(r.boxes),
-      );
-    else if (r.boxes && r.boxes !== "NA") {
-      add("Mixed entries", 1);
+export function packingCounts(rows: Row[]) {
+  const counts = new Map<string, number>();
+  const add = (key: string, n: number) =>
+    counts.set(key, (counts.get(key) || 0) + n);
+  for (const r of rows) {
+    const parts = (r.packing || "").split("+").map((s) => s.trim());
+    const boxes = (r.boxes || "").trim();
+    const mixed = boxes.match(/^(\d+)\s*\+\s*(\d+)\s*P$/i);
+    if (mixed) {
+      add("Boxes", +mixed[1]);
+      add("Plastic", +mixed[2]);
       continue;
     }
-    for (const part of parts.slice(known(r.boxes) ? 1 : 0)) {
-      const match = part.trim().match(/^(\d+)\s*(plastic|peti|pb)\b/i);
-      if (match)
+    let first = 0;
+    if (/^\d+$/.test(boxes)) {
+      add(
+        /^plastic\b/i.test(parts[0])
+          ? "Plastic"
+          : /^pb\b/i.test(parts[0])
+            ? "PB"
+            : "Boxes",
+        +boxes,
+      );
+      first = 1;
+    } else if (boxes && !/^NA$/i.test(boxes)) {
+      const counted = boxes.match(/^(\d+)\s*(plastic|peti|pb|p)\b/i);
+      if (!counted) {
+        add("Unresolved", 1);
+        continue;
+      }
+      add(
+        /^peti$/i.test(counted[2])
+          ? "Boxes"
+          : /^pb$/i.test(counted[2])
+            ? "PB"
+            : "Plastic",
+        +counted[1],
+      );
+      continue;
+    }
+    for (const part of parts.slice(first)) {
+      const m = part.match(/^(\d+)\s*(plastic|peti|pb)\b/i);
+      if (m)
         add(
-          ({ plastic: "Plastic", peti: "Peti", pb: "PB" } as Row)[
-            match[2].toLowerCase()
-          ],
-          +match[1],
+          /^peti$/i.test(m[2])
+            ? "Boxes"
+            : /^pb$/i.test(m[2])
+              ? "PB"
+              : "Plastic",
+          +m[1],
         );
+      else if (part) add("Unresolved", 1);
     }
   }
-  return Object.entries(totals)
-    .map(([x, n]) => x + " " + n)
-    .join(" · ");
+  return counts;
+}
+export function packs(rows: Row[]) {
+  return [...packingCounts(rows)].map(([x, n]) => x + " " + n).join(" · ");
+}
+export function packTotal(rows: Row[]) {
+  const a = packingCounts(rows);
+  return [
+    a.has("Boxes") ? String(a.get("Boxes")) : "",
+    a.has("Plastic") ? a.get("Plastic") + "P" : "",
+    a.has("PB") ? a.get("PB") + " PB" : "",
+    a.has("Unresolved") ? "?" : "",
+  ]
+    .filter(Boolean)
+    .join(" + ");
 }

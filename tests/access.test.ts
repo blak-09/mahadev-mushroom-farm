@@ -45,6 +45,8 @@ function fixture(who: Actor | null) {
     $transaction: async (fn: any) => fn(fake),
     $queryRaw: async () => [],
     settings: {
+      findMany: async () => [],
+      deleteMany: async () => ({ count: 0 }),
       findUnique: async ({ where }: any) =>
         where.id === "farm" ? null : { value: { rows: ["private draft"] } },
       upsert: async () => writes.push("draft"),
@@ -105,6 +107,55 @@ function fixture(who: Actor | null) {
   }
   return { send, writes, fake };
 }
+test("new master restrictions also apply to direct writes and import cannot overwrite", async () => {
+  const { send, fake, writes } = fixture(staff);
+  fake.settings.findUnique = async () => ({
+    value: { inactive_category: "Retired" },
+  });
+  const r = {
+    id: crypto.randomUUID(),
+    date: "2027-01-05",
+    category: "retired",
+    treatment: "Operating",
+    qty: "1",
+    rate: "12",
+  };
+  for (const action of ["save", "import"]) {
+    const response = await send("", {
+      action,
+      revision: 0,
+      k: "expenses",
+      rows: [r],
+    });
+    assert.equal(response.status, 400);
+    assert.match(await response.text(), /Inactive/);
+  }
+  fake.expenseTransaction.findMany = async () => [r];
+  const overwrite = await send("", {
+    action: "import",
+    revision: 0,
+    k: "expenses",
+    rows: [{ ...r, category: "Test" }],
+  });
+  assert.equal(overwrite.status, 400);
+  assert.match(await overwrite.text(), /cannot replace/);
+  assert.deepEqual(writes, []);
+});
+test("viewer cannot use monthly export to get other expense records", async () => {
+  const { send, writes } = fixture(viewer);
+  assert.equal(
+    (
+      await send("", {
+        action: "excel",
+        id: "approved",
+        k: "expenses",
+        expenseMonth: "2027-01",
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual(writes, []);
+});
 test("missing configuration and anonymous access fail closed", async () => {
   assert.equal(configured({} as any), false);
   assert.equal(origin({ VERCEL: "1" } as any), null);

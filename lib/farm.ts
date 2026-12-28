@@ -67,11 +67,19 @@ export const fields: Row = {
   sales:
     "batch stage item party address packing boxes qty rate amount status initial method due",
   expenses:
-    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due",
+    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due expenseType payer department subcategory employee account sourceRow",
   payments: "date invoice reference amount method notes",
   accounts: "date movement method destination amount notes",
 };
 export const label: Row = {
+  expenseType: "Expense Type",
+  payer: "Payer Name",
+  department: "Department",
+  subcategory: "Subcategory",
+  employee: "Employee",
+  account: "Payment Account",
+  sourceRow: "Source row",
+  serial: "S.No.",
   name: "Name / ID",
   capacity: "Capacity (kg)",
   status: "Status",
@@ -150,6 +158,7 @@ export function range(key: string, t = today()) {
   const r: Record<string, string[]> = {
     Today: [t, t],
     Yesterday: [shift(t, -1), shift(t, -1)],
+    "Last 30 Days": [shift(t, -29), t],
     "Last 7 Days": [shift(t, -6), t],
     "This Month": [m, t],
     "Last Month": [shift(m, -1).slice(0, 7) + "-01", shift(m, -1)],

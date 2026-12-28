@@ -46,7 +46,10 @@ export function validateTables(data: any) {
     Object.keys(data).length !== tables.length ||
     tables.some((t) => !Object.hasOwn(data, t) || !Array.isArray(data[t])) ||
     data.settings.some(
-      (r: any) => r.id !== "farm" && !r.id.startsWith("draft:"),
+      (r: any) =>
+        r.id !== "farm" &&
+        !/^expense-detail:[a-f0-9-]{36}$/i.test(r.id) &&
+        !r.id.startsWith("draft:"),
     )
   )
     throw new Denied(400, "Unexpected backup structure");
@@ -86,7 +89,11 @@ export async function replaceArchive(
       m === "settings"
         ? {
             where: {
-              OR: [{ id: "farm" }, { id: { startsWith: "draft:" } }],
+              OR: [
+                { id: { startsWith: "expense-detail:" } },
+                { id: "farm" },
+                { id: { startsWith: "draft:" } },
+              ],
             },
           }
         : {},

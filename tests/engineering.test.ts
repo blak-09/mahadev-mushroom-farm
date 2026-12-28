@@ -193,7 +193,13 @@ test("encrypted archive round-trip, tamper rejection and restore against synthet
   const data: Record<string, any[]> = Object.fromEntries(
     tables.map((t) => [t, []]),
   );
-  data.settings = [{ id: "farm", value: { company: "SYNTHETIC ONLY" } }];
+  data.settings = [
+    { id: "farm", value: { company: "SYNTHETIC ONLY" } },
+    {
+      id: "expense-detail:" + crypto.randomUUID(),
+      value: { payer: "Synthetic payer" },
+    },
+  ];
   data.attachment = [
     { id: "fixture", data: Buffer.from("Example bill").toString("base64") },
   ];

@@ -1,4 +1,4 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
 @source "./*.tsx";
 :root {
   --bg: #f6f9f8;
@@ -901,6 +901,41 @@ a {
 }
 .gridTable.sales tfoot .boxes {
   display: table-cell;
+}
+.gridTable.expenses:not(.expanded) thead tr:nth-child(2) th[colspan] {
+  background: #ffc7ce;
+}
+.gridTable.expenses:not(.expanded) thead tr:nth-child(3) th {
+  background: #fce4d6;
+}
+.gridTable.expenses:not(.expanded) tbody td:nth-child(2) input {
+  width: 56px;
+}
+.gridTable.expenses:not(.expanded)
+  tbody
+  :is(td:nth-child(4), td:nth-child(6))
+  input {
+  width: 200px;
+}
+.resize-column {
+  position: absolute;
+  right: 0;
+  top: 0;
+  width: 9px;
+  height: 100%;
+  cursor: col-resize;
+  touch-action: none;
+}
+.resize-column:hover {
+  background: #287951;
+}
+.master-editor {
+  margin: 1rem 0;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid currentColor;
+}
+.master-editor .list {
+  padding: 0.4rem;
 }
 .gridTable.sales tr:nth-child(2) th[colspan] {
   font-size: 18px;

@@ -1,3 +1,6 @@
+import { checkMasters, checkActive } from "./masters";
+import { withDetails, saveDetails, detailsId } from "./details";
+import { monthlySheet } from "./expense-sheet";
 import { page, initialPages, normalizeRows } from "./pages";
 import { inspectXlsx } from "./xlsx-safety";
 import type { PrismaClient } from "@prisma/client";
@@ -99,10 +102,12 @@ async function read(t: any) {
     });
     data[k] = normalizeRows(k, rows);
   }
+  await withDetails(t, data.expenses);
   return data;
 }
 async function upsert(t: any, k: string, r: Row, d: Data) {
   const data: any = { ...r };
+  if (k === "expenses") await saveDetails(t, data);
   if (k === "payments") {
     const sale = d.sales.some((s) => s.id === r.invoice);
     data.saleId = sale ? r.invoice : null;
@@ -258,7 +263,11 @@ export function farmHandlers(
                 m === "settings"
                   ? {
                       where: {
-                        OR: [{ id: "farm" }, { id: { startsWith: "draft:" } }],
+                        OR: [
+                          { id: { startsWith: "expense-detail:" } },
+                          { id: "farm" },
+                          { id: { startsWith: "draft:" } },
+                        ],
                       },
                     }
                   : {},
@@ -405,7 +414,10 @@ export function farmHandlers(
       }
       const book = new Excel.Workbook();
 
-      if (b.book)
+      if (b.expenseMonth) {
+        check(!saved && k === "expenses" && d, "Select the expense register");
+        monthlySheet(book, c, d.expenses, b.expenseMonth);
+      } else if (b.book)
         excelBook(
           book,
           (await db.workbook.findUniqueOrThrow({ where: { id: b.book } }))
@@ -503,6 +515,12 @@ export function farmHandlers(
               const old = byId.get(input.id);
               guardAdjustment(u, k, old, input, action === "delete");
               const r = action === "delete" ? null : clean(k, input);
+              if (action === "import")
+                check(!old, "Import cannot replace existing records");
+              if (r) {
+                checkActive(c, r, old);
+                if (k === "expenses" && old) r.sourceRow = old.sourceRow || "";
+              }
               if (old) before.push(old);
               for (const x of [old, r])
                 if (x?.date)
@@ -536,6 +554,8 @@ export function farmHandlers(
             validate(d);
             if (b.draftKey?.startsWith("draft:" + u.id + ":"))
               await t.settings.deleteMany({ where: { id: b.draftKey } });
+            if (action === "delete" && k === "expenses")
+              await t.settings.deleteMany({ where: { id: detailsId(id) } });
             if (action === "delete")
               await (t as any)[models[k]].delete({ where: { id } });
             for (const x of after) {
@@ -617,6 +637,7 @@ export function farmHandlers(
               +value.font >= 6 && +value.font <= 16,
               "Font size must be 6–16",
             );
+            checkMasters(value);
             before = c;
             after = value;
             await t.settings.upsert({

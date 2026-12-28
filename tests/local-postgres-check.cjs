@@ -11,6 +11,7 @@ const bin = path.join(
   "node_modules/@embedded-postgres/windows-x64/native/bin",
 );
 const env = {
+  FARM_GRID_TEST: process.argv.includes("--browser")?"1":"0",
   FARM_LOCAL: "1",
   PRISMA_HIDE_UPDATE_MESSAGE: "true",
   CHECKPOINT_DISABLE: "1",

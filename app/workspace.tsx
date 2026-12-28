@@ -44,7 +44,7 @@ import { Context, post, saveUrl, useFarm } from "./context";
 import Dashboard from "./dashboard";
 import { Grid, TableView } from "./grid";
 import { Books, ImportSheet, Admin, Generator } from "./tools";
-import {groups,titles} from "./navigation";
+import { groups, titles } from "./navigation";
 const initial = () => {
   const [from, to] = range("This Month");
   return { from, to };
@@ -56,6 +56,7 @@ export function Filters({ detail = false }: { detail?: boolean }) {
     "Today",
     "Yesterday",
     "Last 7 Days",
+    "Last 30 Days",
     "This Month",
     "Last Month",
     "This Quarter",

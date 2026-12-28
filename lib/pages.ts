@@ -1,3 +1,4 @@
+import { withDetails } from "./details";
 import type { Actor } from "./security";
 import { Denied } from "./security";
 import { models, Row } from "./farm";
@@ -65,7 +66,12 @@ export async function page(
   const rows = await t[model].findMany({ ...options, take: count + 1 });
   const page = rows.slice(0, count);
   return {
-    rows: isRegister ? normalizeRows(k, page) : page,
+    rows:
+      k === "expenses"
+        ? await withDetails(t, normalizeRows(k, page))
+        : isRegister
+          ? normalizeRows(k, page)
+          : page,
     next: rows.length > count ? page.at(-1).id : null,
   };
 }
