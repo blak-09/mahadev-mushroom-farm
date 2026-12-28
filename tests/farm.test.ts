@@ -48,6 +48,18 @@ function fixture() {
   }
   return d;
 }
+test("operating ratios handle missing denominators and exclude capital expenses", () => {
+  const d = fixture();
+  d.sales = [];
+  d.expenses = [{ amount: "900", treatment: "Operating" }, { amount: "500", treatment: "Capital" }];
+  d.harvest = [{ net: "300", gross: "310", waste: "10" }];
+  assert.equal(metrics(d).surplusRate, NA);
+  assert.equal(metrics(d).operatingPerKg, "3.00");
+  d.sales = [{ amount: "1200", qty: "10", initial: "0" }];
+  d.harvest = [];
+  assert.equal(metrics(d).surplusRate, "25.00");
+  assert.equal(metrics(d).operatingPerKg, NA);
+});
 test("ledger, monthly, CSR and dashboard agree without conflating harvest and sales", () => {
   const d = fixture();
   validate(d);

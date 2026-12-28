@@ -5,15 +5,17 @@ The approved production branch is `backend/postgres-checks`. Leave Vercel and
 the Neon copy and sign-in have been verified. The copy is a snapshot, with no
 continuous replication.
 
-1. On the Farm Windows PC run `node scripts/farm-neon.cjs --apply` from an
+1. For the new empty installation run `node scripts/farm-neon.cjs --new-farm` from an
    interactive terminal. Use the production Neon direct compute owner password
    only at the masked prompt. Choose a separate, unique random 40–100 character
    password for farm_app using letters, digits, underscore or hyphen. Keep it
    in a password manager. Never use the Farm administrator password here.
-2. The command uses the existing Windows-protected Farm source connection.
-   It applies Prisma migrations to Neon, copies the 18 application tables
-   including existing password hashes and audit events, verifies row contents,
-   and creates the restricted runtime role. It refuses populated tables.
+2. Enter the Administrator and Accountant names and two independent, new
+   passwords of 16–128 characters. The command applies Prisma migrations to
+   Neon, creates the accounts and restricted runtime role, and verifies both
+   accounts. It refuses populated tables. It does not contact Supabase.
+   The legacy `--apply` mode is for a separate empty target only. Never use
+   it to merge previous records into an active installation.
    A schema migration can remain if the data transaction fails. Check the
    destination before retrying. Never reset either provider to retry.
 3. Configure the Farm project in Netlify before the first build. Restrict

@@ -70,6 +70,7 @@ export function metrics(d: Data) {
       ),
     )
     .toString();
+  const surplus = net(dec(revenue).plus(income).toString(), operating);
   return {
     revenue,
     qty,
@@ -82,7 +83,9 @@ export function metrics(d: Data) {
     average: ratio(revenue, qty),
     wasteRate: ratio(waste, gross, 100),
     income,
-    surplus: net(dec(revenue).plus(income).toString(), operating),
+    surplus,
+    surplusRate: ratio(surplus, revenue, 100),
+    operatingPerKg: ratio(operating, production),
   };
 }
 export function report(all: Data, k: string, f: Row): Table {

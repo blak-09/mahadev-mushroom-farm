@@ -13,17 +13,14 @@ module.exports = async function checkLogin(db) {
   const limited = process.env.FARM_TEST_LIMITED === "1";
   const name = "synthetic-admin";
   const password = randomBytes(24).toString("hex");
+  const staff = { name: "Synthetic Staff", pass: randomBytes(24).toString("hex"), role: "Accountant" };
   if (limited) {
     const url = new URL(process.env.DATABASE_URL);
     url.username = "farm_app";
     url.password = randomBytes(32).toString("hex");
-    await require("../scripts/farm-provision.cjs").provision(
-      db,
-      url.password,
-      name,
-      password,
-      false,
-    );
+    await db.$transaction(tx => require("../scripts/farm-provision.cjs").newFarm(
+      tx, [{ name, pass: password, role: "Administrator" }, staff], url.password, "postgres",
+    ));
     process.env.DATABASE_URL = url.href;
     console.log(
       "Temporary restricted role and audited admin created together.",
@@ -94,8 +91,8 @@ module.exports = async function checkLogin(db) {
       );
     if (!limited) await bootstrap();
     await assert.rejects(bootstrap);
-    assert.equal(await db.user.count(), 1);
-    assert.equal(await db.auditLog.count(), 1);
+    assert.equal(await db.user.count(), limited ? 2 : 1);
+    assert.equal(await db.auditLog.count(), limited ? 2 : 1);
     assert.ok((await home()).includes("Welcome back"));
     await auth("callback/credentials", { name, password: password + "x" });
     assert.equal((await records()).status, 401);
@@ -134,6 +131,20 @@ module.exports = async function checkLogin(db) {
     console.log(
       "Admin session 200, workspace rendered, room saved and read, signed-out GET and POST 401.",
     );
+    if (limited) {
+      await auth("callback/credentials", { name: staff.name, password: staff.pass });
+      const state = await (await records()).json();
+      assert.equal(state.user.role, "Accountant");
+      assert.equal((await request("/api/farm", JSON.stringify({ action: "user", revision: state.revision }))).status, 403);
+      const update = JSON.parse(body);
+      update.revision = state.revision;
+      update.rows[0].notes = "synthetic edit";
+      assert.equal((await request("/api/farm", JSON.stringify(update))).status, 200);
+      assert.equal((await (await records()).json()).data.rooms[0].notes, "synthetic edit");
+      await auth("signout");
+      assert.equal((await records()).status, 401);
+      console.log("Staff login and edit OK, user management 403, logout 401.");
+    }
   } finally {
     cookies.clear();
     server.closeAllConnections();

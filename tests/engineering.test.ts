@@ -5,6 +5,20 @@ import { adminTarget, plan } from "../scripts/admin-policy";
 import { prismaConnection, validSupabaseTarget } from "../lib/supabase";
 import { configured as runtimeConfigured } from "../lib/security";
 import { farmEndpoint } from "../lib/neon";
+import { monitor } from "../lib/monitor";
+test("monitoring never records credentials, URLs, cookies or errors", async t => {
+  const errors = t.mock.method(console, "error", () => {});
+  const failure = new Error("synthetic confidential detail");
+  const wrapped = monitor("auth", async () => { throw failure; });
+  await assert.rejects(wrapped(new Request("https://example.invalid/private", {
+    method: "POST", headers: { cookie: "synthetic" }, body: "synthetic sensitive body",
+  })), failure);
+  const [event] = errors.mock.calls[0].arguments;
+  assert.deepEqual(Object.keys(event).sort(), ["ms", "route", "slow", "status"]);
+  assert.equal(event.status, 500);
+  assert.equal(event.route, "auth");
+  assert.equal(typeof event.ms, "number");
+});
 test("Netlify accepts only a production build with the exact Farm Neon endpoint and limited role", () => {
   const previous = process.env.FARM_BUILD_TARGET;
   const url = new URL("postgresql://" + farmEndpoint + ":5432/neondb");

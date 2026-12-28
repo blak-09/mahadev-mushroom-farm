@@ -94,11 +94,11 @@ export default function Dashboard() {
     ["Pending Suppliers", money(sum(d.expenses, "pending", true)), "supplier"],
     ["Cash Balance", cash(true), "cash"],
     ["Bank Balance", cash(false), "bank"],
-    ["Gross Profit", NA, "profit"],
-    ["Net Profit", NA, "profit"],
-    ["Profit Margin", NA, "profit"],
+    ["Operating Expenses", money(m.operating), "profit"],
+    ["Operating Surplus", money(m.surplus), "profit"],
+    ["Surplus / Sales", known(m.surplusRate) ? m.surplusRate + "%" : NA, "profit"],
     ["Average Selling Price / kg", money(m.average), "monthly"],
-    ["Production Cost / kg", NA, "batch"],
+    ["Operating Expenses / kg Produced", money(m.operatingPerKg), "batch"],
   ];
   const ops = [
     ["Total Production", kg(m.production), "harvest"],

@@ -55,28 +55,75 @@ async function provision(db, rolePassword, name, password, cloud = true) {
   );
 }
 async function grantApp(tx, rolePassword) {
-      // Static identifiers. The only interpolation is a generated base64 SCRAM verifier.
-      await tx.$executeRawUnsafe(
-        "CREATE ROLE farm_app LOGIN NOINHERIT NOCREATEDB NOCREATEROLE PASSWORD '" +
-          verifier(rolePassword) +
-          "'",
-      );
-      await tx.$executeRaw`GRANT USAGE ON SCHEMA farm TO farm_app`;
-      await tx.$executeRaw`GRANT USAGE ON SEQUENCE farm."AuditLog_id_seq" TO farm_app`;
-      await tx.$executeRaw`GRANT SELECT, INSERT ON farm."AuditLog", farm."Attachment",
+  // Static identifiers. The only interpolation is a generated base64 SCRAM verifier.
+  await tx.$executeRawUnsafe(
+    "CREATE ROLE farm_app LOGIN NOINHERIT NOCREATEDB NOCREATEROLE PASSWORD '" +
+      verifier(rolePassword) +
+      "'",
+  );
+  await tx.$executeRaw`GRANT USAGE ON SCHEMA farm TO farm_app`;
+  await tx.$executeRaw`GRANT USAGE ON SEQUENCE farm."AuditLog_id_seq" TO farm_app`;
+  await tx.$executeRaw`GRANT SELECT, INSERT ON farm."AuditLog", farm."Attachment",
       farm."SpreadsheetVersion" TO farm_app`;
-      await tx.$executeRaw`GRANT SELECT, INSERT, UPDATE ON farm."Workbook", farm."Report" TO farm_app`;
-      await tx.$executeRaw`GRANT SELECT, INSERT, UPDATE ("active","role","updatedAt")
+  await tx.$executeRaw`GRANT SELECT, INSERT, UPDATE ON farm."Workbook", farm."Report" TO farm_app`;
+  await tx.$executeRaw`GRANT SELECT, INSERT, UPDATE ("active","role","updatedAt")
       ON farm."User" TO farm_app`;
-      await tx.$executeRaw`GRANT SELECT, INSERT, UPDATE, DELETE ON farm."Settings", farm."Customer",
+  await tx.$executeRaw`GRANT SELECT, INSERT, UPDATE, DELETE ON farm."Settings", farm."Customer",
       farm."Supplier", farm."Room", farm."Batch", farm."Flush", farm."SalesTransaction",
       farm."ExpenseTransaction", farm."Payment", farm."ProductionRecord",
       farm."InventoryTransaction", farm."AccountTransaction" TO farm_app`;
-      const [checks] = await tx.$queryRaw`SELECT
+  const [checks] = await tx.$queryRaw`SELECT
       has_schema_privilege('farm_app','farm','CREATE') OR
       has_table_privilege('farm_app','farm._prisma_migrations','SELECT') OR
       has_table_privilege('farm_app','farm."AuditLog"','DELETE') OR
       has_column_privilege('farm_app','farm."User"','hash','UPDATE') AS unsafe`;
-      if (checks.unsafe) throw Error();
+  if (checks.unsafe) throw Error();
 }
-module.exports = { provision, grantApp };
+async function newFarm(tx, [admin, staff], password, database) {
+  const [state] = await tx.$queryRawUnsafe(`SELECT current_user::text AS actor,
+    current_database() AS db,current_schema()::text AS ns,
+    (SELECT count(*)::int FROM pg_tables WHERE schemaname='farm') AS tables,
+    (SELECT count(*)::int FROM farm._prisma_migrations WHERE finished_at IS NOT NULL
+      AND migration_name='0001_initial' AND rolled_back_at IS NULL) AS applied`);
+  if (
+    state.db !== database ||
+    state.ns !== "farm" ||
+    state.tables !== 19 ||
+    state.applied !== 1 ||
+    state.actor !== (database === "neondb" ? "neondb_owner" : "postgres") ||
+    admin.role !== "Administrator" ||
+    staff.role !== "Accountant" ||
+    staff.pass.trim().length < 16 ||
+    staff.pass === admin.pass
+  )
+    throw Error();
+  const models = require("@prisma/client").Prisma.ModelName;
+  if (Object.keys(models).length !== 18) throw Error();
+  for (const name of Object.keys(models))
+    if (await tx[name[0].toLowerCase() + name.slice(1)].count()) throw Error();
+  await applyAdmin(
+    tx,
+    "bootstrap",
+    admin.name,
+    admin.pass,
+    { database, schema: "farm" },
+    "farm-owner",
+  );
+  const actor = await tx.user.findUniqueOrThrow({
+    where: { name: admin.name },
+    select: { id: true },
+  });
+  const user = await tx.user.create({
+    data: {
+      name: staff.name,
+      role: staff.role,
+      hash: require("../lib/password.ts").hash(staff.pass),
+    },
+    select: { id: true },
+  });
+  await tx.auditLog.create({
+    data: { userId: actor.id, action: "offline-staff", target: user.id },
+  });
+  await grantApp(tx, password);
+}
+module.exports = { provision, grantApp, newFarm };
