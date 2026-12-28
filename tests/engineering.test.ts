@@ -162,7 +162,7 @@ test("authentication adapter rejects disabled, missing, setup and throttled requ
   let row: typeof record | null = record;
   const db: any = {
     $executeRaw: async () => (allowed ? 1 : 0),
-    user: { findUnique: async () => row },
+    user: { findUnique: async () => row, findMany: async () => [] },
   };
   // The verifier is stubbed. No password hash, account, session token or grant is produced.
   const request = { name: record.name, password: "[redacted input]" };
@@ -176,6 +176,13 @@ test("authentication adapter rejects disabled, missing, setup and throttled requ
   assert.equal(await authenticate(db, request, () => true), null);
   row = null;
   assert.equal(await authenticate(db, request, () => true), null);
+  const upper = { ...request, name: record.name.toUpperCase() };
+  db.user.findMany = async () => [record];
+  assert.equal((await authenticate(db, upper, () => true))?.name, record.name);
+  db.user.findMany = async () => [record, { ...record, name: "sample" }];
+  assert.equal(await authenticate(db, upper, () => true), null);
+  db.user.findMany = async () => [{ ...record, name: "Other" }];
+  assert.equal(await authenticate(db, upper, () => true), null);
   row = record;
   allowed = false;
   assert.equal(await authenticate(db, request, () => true), null);

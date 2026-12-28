@@ -99,7 +99,7 @@ module.exports = async function checkLogin(db) {
     console.log(
       "First admin audited, duplicate blocked, sign-in form rendered, anonymous and wrong password denied.",
     );
-    await auth("callback/credentials", { name, password });
+    await auth("callback/credentials", { name: name.toUpperCase(), password });
     const r = await records();
     assert.equal(r.status, 200);
     const payload = await r.json();
@@ -132,7 +132,7 @@ module.exports = async function checkLogin(db) {
       "Admin session 200, workspace rendered, room saved and read, signed-out GET and POST 401.",
     );
     if (limited) {
-      await auth("callback/credentials", { name: staff.name, password: staff.pass });
+      await auth("callback/credentials", { name: staff.name.toUpperCase(), password: staff.pass });
       const state = await (await records()).json();
       assert.equal(state.user.role, "Accountant");
       assert.equal((await request("/api/farm", JSON.stringify({ action: "user", revision: state.revision }))).status, 403);
