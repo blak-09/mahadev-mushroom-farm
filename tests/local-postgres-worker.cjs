@@ -215,6 +215,10 @@ async function main() {
     );
     assert.equal(await db.auditLog.count(), 2);
     assert.equal(await db.user.count(), 1);
+    const postedJournals=async()=> (await db.settings.findMany({where:{id:{startsWith:"ledger:JV-"}},orderBy:{id:"asc"}})).map(v=>v.value)
+    const savedJournals=await postedJournals()
+    assert.equal(savedJournals.length,2)
+    assert.deepEqual(savedJournals.map(j=>j.source).sort(),ids.map(id=>"expenses:"+id).sort())
     if (mode === "restore") {
       console.log(
         "Cold backup restored independently: migration, synthetic actor, two audit events and both expenses totaling 42 verified.",
@@ -244,7 +248,7 @@ async function main() {
       assert.equal(await db.auditLog.count(), 2);
       console.log(
         "Application archive round trip restored complete expense rows using public test vector.",
-      );
+      );assert.deepEqual(await postedJournals(),savedJournals);console.log("Both source-linked journals persisted through cold restore and archive replacement.")
       const { copyFarm } = require("../scripts/farm-copy.cjs");
       const destination = new PrismaClient();
       try {

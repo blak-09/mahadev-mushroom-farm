@@ -41,6 +41,7 @@ import {
 } from "../lib/farm";
 import { metrics } from "../lib/reports";
 import { Context, post, saveUrl, useFarm } from "./context";
+import { Accounting } from "./accounting";
 import { Transactions } from "./transactions";
 import Outstanding from "./outstanding";
 import Dashboard from "./dashboard";
@@ -566,6 +567,15 @@ export default function Workspace() {
             </div>
             {page === "home" ? (
               <Dashboard />
+            ) : [
+                "chart",
+                "journals",
+                "cashLedger",
+                "bankLedger",
+                "ledger",
+                "trial",
+              ].includes(page) ? (
+              <Accounting key={page} />
             ) : ["purchases", "receipts", "payouts"].includes(page) ? (
               <Transactions key={page} />
             ) : page === "outstanding" ? (

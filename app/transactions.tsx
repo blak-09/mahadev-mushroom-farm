@@ -12,7 +12,7 @@ import {
   known,
 } from "../lib/farm";
 import { report } from "../lib/reports";
-import { purchaseTotal } from "../lib/transactions";
+import { lineAmount } from "../lib/transactions";
 import { available, isRetired } from "../lib/masters";
 import { DataTable } from "./grid";
 import { Filters } from "./workspace";
@@ -35,6 +35,7 @@ export function Transactions() {
   const [entry, set] = useState<Row>({ date: today() }),
     [parts, allocate] = useState<Row>({}),
     [busy, wait] = useState(false);
+  const [items, setItems] = useState<Row[]>([]);
   const file = useRef<HTMLInputElement>(null);
   const all = enrich(raw),
     charges = all.expenses.filter((r) => r.purchase === "Purchase");
@@ -91,7 +92,26 @@ export function Transactions() {
       </label>
     );
   }
+  function taxChoice(row: Row, update: (r: Row) => void) {
+    return (
+      <label>
+        Tax rate
+        <select
+          value={row.taxRate || ""}
+          onChange={(e) => update({ ...row, taxRate: e.target.value, tax: "" })}
+        >
+          <option value="">Manual amount or none</option>
+          {available(c, "taxRate").map((rate) => (
+            <option key={rate} value={rate}>
+              {rate}%
+            </option>
+          ))}
+        </select>
+      </label>
+    );
+  }
   function clear() {
+    setItems([]);
     set({ date: today() });
     allocate({});
     if (file.current) file.current.value = "";
@@ -116,6 +136,7 @@ export function Transactions() {
         action: purchasing ? "purchase" : "settle",
         entry: { ...entry, side, id: crypto.randomUUID() },
         allocations: selected,
+        ...(purchasing ? { items } : {}),
         ...(attachment ? { file: await fileData(attachment) } : {}),
       });
       if (result) clear();
@@ -130,7 +151,9 @@ export function Transactions() {
   if (purchasing && known(entry.qty))
     try {
       if (!original && known(entry.rate))
-        total = purchaseTotal(entry.qty, entry.rate, entry.discount, entry.tax);
+        total = items
+          .reduce((a, r) => a.plus(lineAmount(r)), dec(lineAmount(entry)))
+          .toFixed(2);
       if (original) {
         const prior = all.expenses.filter((r) => r.returnOf === original.id);
         total = dec(original.amount)
@@ -225,7 +248,8 @@ export function Transactions() {
                       )}
                       {field("rate", "Rate (INR)")}
                       {field("discount", "Discount (INR)")}
-                      {field("tax", "Tax amount (INR)")}
+                      {taxChoice(entry, set)}
+                      {!entry.taxRate && field("tax", "Tax amount (INR)")}
                       {field("initial", "Paid now (INR)")}
                       {field("due", "Due date", undefined, "date")}
                     </>
@@ -284,6 +308,66 @@ export function Transactions() {
                 </>
               )}
             </div>
+            {purchasing && !original && (
+              <>
+                {items.map((r, i) => {
+                  const update = (next: Row) =>
+                    setItems(items.map((v, j) => (j === i ? next : v)));
+                  return (
+                    <fieldset key={i}>
+                      <legend>Item {i + 2}</legend>
+                      <div className="settings">
+                        {Object.entries({
+                          description: "Material / product",
+                          unit: "Unit",
+                          qty: "Quantity",
+                          rate: "Rate (INR)",
+                          discount: "Discount (INR)",
+                          tax: "Tax amount (INR)",
+                        }).map(([key, label]) =>
+                          key === "tax" && r.taxRate ? null : (
+                            <label key={key}>
+                              {label}
+                              <input
+                                list={"tx-" + key}
+                                value={r[key] || ""}
+                                onChange={(e) =>
+                                  update({ ...r, [key]: e.target.value })
+                                }
+                              />
+                            </label>
+                          ),
+                        )}
+                        {taxChoice(r, update)}
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setItems(items.filter((_, j) => j !== i))
+                          }
+                        >
+                          Remove item
+                        </button>
+                      </div>
+                    </fieldset>
+                  );
+                })}
+                <div className="actions bar">
+                  <button
+                    type="button"
+                    disabled={items.length >= 49}
+                    onClick={() => setItems([...items, {}])}
+                  >
+                    Add item
+                  </button>
+                  {!!items.length && (
+                    <span>
+                      Paid now applies to items in order. Return or settle each
+                      line separately.
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
             {!purchasing && entry.counterparty && (
               <>
                 <h3>Allocate to open invoices</h3>
@@ -315,7 +399,9 @@ export function Transactions() {
                           <td>
                             <input
                               aria-label={
-                                "Apply " + (r.bill || r.id.slice(0, 8))
+                                "Apply " +
+                                (r.bill || r.id.slice(0, 8)) +
+                                (r.purchaseId ? " " + r.description : "")
                               }
                               value={parts[r.id] || ""}
                               onChange={(e) =>

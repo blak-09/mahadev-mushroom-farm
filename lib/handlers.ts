@@ -1,3 +1,5 @@
+import { financial } from "./accounting";
+import { bookPage, postChanges, accountingAction } from "./journal-store";
 import { purchase, settlement } from "./transactions";
 import { returnRow, invoiceTable, reviewExpense } from "./workflows";
 import { linked, norm, checkMasters, checkActive } from "./masters";
@@ -187,6 +189,7 @@ export function farmHandlers(
       id = q.get("id") || "",
       admin = u.role === "Administrator";
     const selectors = [
+      "ledger",
       "page",
       "audit",
       "draft",
@@ -196,6 +199,21 @@ export function farmHandlers(
       "backup",
     ].filter((k) => q.has(k));
     if (selectors.length > 1) throw new Denied(400, "Choose one resource");
+    if (q.has("ledger")) {
+      authorize(u, "ledger");
+      return db.$transaction(
+        async (t) => {
+          if (q.get("revision") !== String(await revision(t)))
+            throw new Denied(409, "Refresh before opening accounts");
+          return json({
+            ...(await bookPage(t, q.get("after") || "")),
+            actor: u.id,
+            role: u.role,
+          });
+        },
+        { isolationLevel: "RepeatableRead" },
+      );
+    }
     if (q.has("page"))
       return db.$transaction(
         async (t) => {
@@ -277,6 +295,7 @@ export function farmHandlers(
                           { id: { startsWith: "account-detail:" } },
                           { id: { startsWith: "sale-detail:" } },
                           { id: { startsWith: "expense-detail:" } },
+                          { id: { startsWith: "ledger:" } },
                           { id: "farm" },
                           { id: { startsWith: "draft:" } },
                         ],
@@ -350,6 +369,10 @@ export function farmHandlers(
         "excel",
         "draft",
         "purchase",
+        "chart",
+        "journal",
+        "reverse",
+        "reconcile",
         "settle",
         "save",
         "import",
@@ -505,12 +528,20 @@ export function farmHandlers(
             after: any = null,
             target = String(k || id || action),
             result: any = {};
-          if (action === "purchase" || action === "settle") {
+          if (["chart", "journal", "reverse", "reconcile"].includes(action)) {
+            after = await accountingAction(
+              t,
+              b,
+              u.name,
+              action === "reconcile" ? await read(t) : undefined,
+            );
+            target = after.number || after.code || action;
+          } else if (action === "purchase" || action === "settle") {
             const d = await read(t),
               configNow = await config(t);
             const lines =
               action === "purchase"
-                ? purchase(d, b.entry, configNow)
+                ? purchase(d, b.entry, configNow, b.items)
                 : settlement(d, b.entry, b.allocations, configNow);
             const head = lines[0].row;
             target = action + " · " + head.id;
@@ -524,7 +555,16 @@ export function farmHandlers(
               if (b.file)
                 head.attachment = (await attach(t, b.file, u.name)).id;
             }
-            for (const line of lines) await upsert(t, line.k, line.row, d);
+            for (const line of lines) {
+              await upsert(t, line.k, line.row, d);
+              d[line.k].push(line.row);
+            }
+            await postChanges(
+              t,
+              d,
+              u.name,
+              new Set(lines.map((l) => l.k + ":" + l.row.id)),
+            );
             after = lines;
             result.id = head.id;
           } else if (["save", "delete", "import"].includes(action)) {
@@ -709,6 +749,13 @@ export function farmHandlers(
                   if (!["Number", "Nil"].includes(r[f + "State"])) r[f] = "";
               await upsert(t, k, r, d);
             }
+            if (financial.includes(k))
+              await postChanges(
+                t,
+                d,
+                u.name,
+                new Set(a.map((row) => k + ":" + row.id)),
+              );
             if (action === "import" && b.file) {
               const a = await attach(t, b.file, u.name);
               target += " · " + a.id;

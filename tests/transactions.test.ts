@@ -204,3 +204,29 @@ test("customer advance and split receipts are not revenue; invalid allocations f
   d.sales[0].party = "other";
   assert.throws(() => validate(d), /mismatch/);
 });
+test("multi-item invoice applies configured tax after discounts, allocates once and rejects partial failures", () => {
+  const d = fixture(),
+    x = {
+      ...bill(),
+      tax: "",
+      taxRate: "5",
+      initial: "1000",
+      method: "Cash",
+      reference: "PAY",
+    },
+    c = { taxRate: "5" };
+  const second = { description: "Second", qty: "3", unit: "kg", rate: "10" };
+  assert.throws(() => purchase(d, x, {}, [second]), /active tax/);
+  assert.throws(() => purchase(d, x, c, [{ ...second, qty: "0" }]));
+  assert.equal(d.expenses.length, 0);
+  post(d, purchase(d, x, c, [second]));
+  assert.deepEqual(
+    d.expenses.map((r) => r.purchaseId),
+    [x.id, x.id],
+  );
+  assert.equal(d.stock.length, 2);
+  assert.equal(d.expenses[0].tax, "47.50");
+  assert.equal(sum(d.expenses, "initial"), "1000");
+  assert.equal(enrich(d).expenses[1].pending, "27.5");
+  assert.throws(() => purchase(d, x, c, [second]), /already posted/);
+});

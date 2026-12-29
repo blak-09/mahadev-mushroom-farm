@@ -48,6 +48,7 @@ export function validateTables(data: any) {
     data.settings.some(
       (r: any) =>
         r.id !== "farm" &&
+        !/^ledger:(chart|JV-\d{8})$/.test(r.id) &&
         !/^(expense|sale|account|payment|customer|supplier)-detail:[a-f0-9-]{36}$/i.test(
           r.id,
         ) &&
@@ -98,6 +99,7 @@ export async function replaceArchive(
                 { id: { startsWith: "account-detail:" } },
                 { id: { startsWith: "sale-detail:" } },
                 { id: { startsWith: "expense-detail:" } },
+                { id: { startsWith: "ledger:" } },
                 { id: "farm" },
                 { id: { startsWith: "draft:" } },
               ],

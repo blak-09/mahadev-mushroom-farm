@@ -4,7 +4,7 @@
 
 The existing farm workspace, login, report history, audit, drafts, workbooks and transaction API remain in use. No new route, role, table or database migration is required. The initial spreadsheet improvements were released in 826cb05. The following workflow changes are local.
 
-1. As Administrator, open Administration → Settings → Master data. Manage named choices, deactivate obsolete names and set optional product rates. Save changes before navigating away. Retiring a name prevents new use and keeps existing history. A replacement name does not relabel posted transactions. Customer, supplier, room and batch links go to their existing registers. Category and tax lists are choices only. No tax liability is calculated.
+1. As Administrator, open Administration → Settings → Master data. Manage named choices, deactivate obsolete names and set optional product rates. Save changes before navigating away. Retiring a name prevents new use and keeps existing history. A replacement name does not relabel posted transactions. Customer, supplier, room and batch links go to their existing registers. Purchase lines can use an active percentage from the tax list. No statutory liability is calculated.
 2. In Daily Sales select the batch with room, then confirm the harvest flush, product, party and actual kg. Apply a previous or default rate only after checking it. Enter the primary box count and describe additional components using a plus sign and count. A trailing P is plastic. PB is counted separately with no inferred kg conversion. A question mark means the packing count needs review. Sales, Excel and PDF totals share this logic.
 3. In Daily Expenses choose the report date, select a row and enter the amount in the template. Select the classification for the row. Show details for quantity × rate, supplier references, payment status, attachment and due date. Use the original detailed view for quantities other than one. Draft saves do not affect the ledger. Save posts the entries.
 4. Monthly Excel exports the selected calendar month from saved expenses with a frozen heading, serial formulas, drop-down lists and daily and category totals. This is a newly generated report. Keep the source workbook for its original drawings and formatting. For full details and payment fields use the regular Excel export.
@@ -36,11 +36,11 @@ Choose Finance → Outstanding Payments. Switch between customer receivables and
 
 ### Purchases and returns
 
-1. Choose Finance → Purchases. Enter one stock item per supplier document, its quantity and unit, optional batch, rate, discount and applicable tax as INR amounts. Use the supplier’s actual invoice number. A repeated number for the same supplier is rejected. The current form does not support multiple lines on one invoice.
-2. Use Paid now only for a payment that has occurred. Supply its payment method and unique reference. Attach the bill if available. Review the calculated total before posting. The app does not calculate tax rates or initiate payments.
+1. Choose Finance → Purchases. Use Add item for up to 50 stock items per document. Enter quantities, units, rates and line discounts. Enter an INR tax amount or choose an active rate. The percentage applies to rounded line value after discount and rounds to paise. No tax rate is assumed. Use the supplier’s actual invoice number. A repeated number for the same supplier is rejected. Each item has a separate balance and stock movement linked by the shared invoice ID. Apply returns to individual lines.
+2. Use Paid now only for a payment that has occurred. Supply its payment method and unique reference. Attach the bill if available. Review the calculated total before posting. Paid now applies in line order. The app never initiates a payment. Tax is included in inventory cost until the accountant defines separate recoverable tax treatment.
 3. Posting creates an inventory-classified supplier bill, its linked stock receipt and an audit event in a single transaction. Do not repeat the purchase in Daily Expenses or Inventory Movements. It is excluded from operating expenses. Historic entries have not been converted.
 4. For a return, select the original purchase. Enter a distinct return number, date, quantity and reason. The server prorates the original discount and tax with cumulative rounding. Credit is applied to the invoice first. Only confirm a refund after it has been received, with its method and reference. Returns cannot exceed remaining units or verified stock. The related stock issue and bill cannot be edited independently.
-5. Use the date filter, Excel export and PDF preview to check purchase history. Operational postings feed the supplier ledger and inventory. Balanced general-ledger journal postings belong to Phase 3.
+5. Use the date filter, Excel export and PDF preview to check purchase history. Operational postings feed the supplier ledger and inventory. The linked journals appear in Accounting.
 
 ### Receipts, payments and advances
 
@@ -57,10 +57,28 @@ Run node tests/integration.mjs, node tests/hosting.mjs and node tests/migration.
 
 Before publishing, take and restore-test a separate private production backup, reconcile synthetic acceptance tests, review the change list and obtain release approval. A push to the connected production branch can trigger Netlify automatically. Keep secrets out of Git. Verify anonymous denial, authorized access, exports and logout on the reviewed release. For rollback pause writes, preserve a fresh backup and restore the previous Netlify release. Older versions ignore supplemental fields and omit them from backup. Keep the newer backup tooling available. Never restore a database over intervening transactions without reconciliation.
 
+## Phase 3 · accounting
+
+1. Open Accounting → Chart of Accounts. The eight groups include protected system accounts. Administrators can create a numbered account, choose an active parent in its group and later deactivate it. Existing journals retain the account. To open balances, post a dated balanced journal before the reporting period. Avoid duplicating party or cash openings.
+2. Check the review banner for unposted sources before relying on totals. It covers every date, regardless of report filters. The Administrator can review the proposed entries and choose an opening date for previously undated party balances before posting. Reconcile against previous manual entries first. Newly entered party openings use the current India date. Corrections retain the original opening date.
+3. Journal Entries → New journal accepts a unique reference, posting date, narration and two or more lines with equal total debits and credits. Administrators and Accountants can post. Only Administrators can reverse a manual journal with a reason and date. Correct automatic postings at their source under the original access rules. A correction reverses the previous journal at its original date and posts the replacement. Deleting a permitted source reverses it. Closed-period enforcement is a later phase.
+4. General Ledger shows opening, debits, credits, running and closing balances. Positive net balances are debits. Trial Balance separates debit and credit closing balances. The posted Cash Book and Bank Book include manual postings. Existing Finance views remain operational reports. Reconcile them separately.
+
+| Source | Posting rule |
+|---|---|
+| Sales, refunds and returns | Debit receivables and credit sales. Returns debit sales returns. Immediate payments and refunds settle receivables against funds. |
+| Expenses and purchases | Debit the selected expense, inventory, cost of goods sold or asset account. Credit payables. Non-cash depreciation credits accumulated depreciation. Pending and rejected entries are excluded. |
+| Receipts and payments | Post funds against advances. Allocation clears the advance against the invoice without moving funds a second time. Direct invoice payments bypass advances. |
+| Cash and bank | Cash uses 1000. UPI, bank transfers and cheques share 1010. Other modes use clearing 1020. Transfers within the same control account have no net journal. Adjustments use 3100 pending review. |
+| Unconfirmed balances | Unknown sales and expense balances use 1150 and 2050. Confirm payment status and review these accounts before close. |
+
+Each posted journal has an immutable numbered record in the existing Settings table under `ledger:JV-…`. Custom accounts use `ledger:chart`. The server saves journal records, source changes and audit events in the same database transaction. A stale revision requires reload. Export and restore with this version so ledger keys are included. A pre-upgrade archive needs historical review. Keep older clients from writing during upgrades. Review trial balance and account mapping with the accountant before release.
+
 ## Verification record
 
-- The Phase 1 workflow suite passed 42 tests. All 49 tests passed with the Phase 2 changes. Coverage includes account restrictions, stale writes, import overwrite refusal, packing, date range, amount handling, report output, and encrypted backup with supplemental metadata.
-- Chrome verified a synthetic purchase, supplier payment, supplier history and the Receipts screen. Local PostgreSQL checks covered split payments, advances, linked returns and refunds, stock protection and overpayment rejection. Both read and write requests returned HTTP 401 after logout.
+- The Phase 1 workflow suite passed 42 tests. All 50 tests passed after multi-item purchases. The Phase 3 suite passed 58 tests, including duplicate prevention, journal paging, exact paise, source corrections and role restrictions. Coverage includes account restrictions, stale writes, import overwrite refusal, packing, date range, amount handling, report output, and encrypted backup with supplemental metadata.
+- Chrome verified a synthetic two-item purchase, supplier payment, supplier history and the Receipts screen. Local PostgreSQL checks covered split payments, advances, linked returns and refunds, stock protection and overpayment rejection. Both read and write requests returned HTTP 401 after logout.
+- In Chrome, the Administrator created a test account in the chart and posted a journal. Cash and bank books, the inventory ledger and trial balance loaded. PostgreSQL verified balanced source journals, manual reversal, duplicate denial and repeat reconciliation without additional postings. Both concurrent-write test journals survived independent cold restore and encrypted archive replacement. The disposable cluster was removed.
 - Production webpack build, TypeScript, offline hosting checks and initial migration comparison passed. There are 18 application tables plus Prisma migration history.
 - On disposable loopback PostgreSQL the migration, concurrent writes, independent cold restore, synthetic administrator session, settings and expense metadata reload, monthly Excel download, duplicate batch refusal and signed-out GET/POST denial passed.
 - A fresh local Chrome session verified 11 visible Sales fields, nine Expense fields, a decimal expense saved and reloaded, and horizontal grid scrolling at 390px. This is a smoke test. It does not establish full mobile usability.
@@ -68,4 +86,4 @@ Before publishing, take and restore-test a separate private production backup, r
 
 ## Remaining work
 
-Verify each release against its local test record. Later phases include double-entry accounting, operations and management reporting. The existing operational ledger and reports do not constitute double-entry statements. No valuation has been posted. Moving weighted average will require costed stock movements with unknown historical costs flagged. See ERP-AUDIT.md for the sequence and release gates.
+Verify each release against its local test record. Later phases include operations, financial statements and management reporting. The trial balance covers posted entries only. No valuation has been posted. Moving weighted average will require costed stock movements with unknown historical costs flagged. See ERP-AUDIT.md for the sequence and release gates.

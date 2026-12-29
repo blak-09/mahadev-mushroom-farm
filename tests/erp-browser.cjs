@@ -22,6 +22,11 @@ module.exports = async function testGrid(origin, name, password) {
       serviceWorkers: "block",
     });
     page.setDefaultTimeout(60000);
+    page.on("pageerror", (e) => console.log("Browser error", step, e.name));
+    page.on("response", (r) => {
+      if (r.url().includes("?ledger"))
+        console.log("Book response", step, r.status());
+    });
     await page.route("**/*", (route) =>
       new URL(route.request().url()).origin === origin
         ? route.continue()
@@ -118,10 +123,18 @@ module.exports = async function testGrid(origin, name, password) {
     await input("Unit", "kg");
     await input("Quantity", "2");
     await input("Rate (INR)", "15");
+    await click("Add item");
+    for (const [name, value] of [
+      ["Material / product", "Second material"],
+      ["Unit", "kg"],
+      ["Quantity", "3"],
+      ["Rate (INR)", "5"],
+    ])
+      await page.getByLabel(name, { exact: true }).last().fill(value);
     await click("Post purchase");
     await page
       .locator("table.purchases")
-      .getByText("BROWSER-1", { exact: true })
+      .getByText("Second material", { exact: true })
       .waitFor();
     step = "supplier payment";
     await click("Payments");
@@ -129,7 +142,7 @@ module.exports = async function testGrid(origin, name, password) {
     await input("Amount (INR)", "10");
     await input("Payment mode", "Cash");
     await input("Reference number", "BROWSER-P");
-    await input("Apply BROWSER-1", "10");
+    await input("Apply BROWSER-1 Browser material", "10");
     await click("Record payment");
     await page
       .locator("table.payouts")
@@ -146,9 +159,61 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Browser purchase, supplier payment and receipts screen verified.",
     );
+    step = "accounting";
+    await click("Accounting");
+    step = "chart";
+    await click("Chart of Accounts");
+    await page
+      .getByRole("cell", { name: "1000 · Cash", exact: true })
+      .first()
+      .waitFor();
+    step = "create account";
+    await input("Account code", "1044");
+    await input("Account name", "Test reserve");
+    await click("Create account");
+    await page
+      .getByRole("cell", { name: "1044 · Test reserve", exact: true })
+      .waitFor();
+    step = "journals";
+    await click("Journal Entries");
+    await page.getByText("BROWSER-P", { exact: true }).first().waitFor();
+    step = "post journal";
+    await page.getByText("New journal", { exact: true }).click();
+    await input("Reference", "BROWSER-JV");
+    await input("Narration", "Test opening");
+    await page.locator("form select[required]").first().selectOption("1044");
+    await page.locator("form select[required]").last().selectOption("3000");
+    await page.getByLabel("Debit", { exact: true }).first().fill("1.23");
+    await page.getByLabel("Credit", { exact: true }).last().fill("1.23");
+    await click("Post journal");
+    await page
+      .getByRole("cell", { name: "BROWSER-JV", exact: true })
+      .first()
+      .waitFor();
+    step = "cash";
+    await click("Cash Book · Posted");
+    await page
+      .getByRole("cell", { name: "BROWSER-P", exact: true })
+      .first()
+      .waitFor();
+    await click("Bank Book · Posted");
+    await page
+      .getByRole("heading", { name: "1010 · Bank including UPI" })
+      .waitFor();
+    step = "ledger";
+    await click("General Ledger");
+    await page.getByLabel("Ledger account").selectOption("1200");
+    await page.getByText("BROWSER-1", { exact: true }).first().waitFor();
+    step = "trial";
+    await click("Trial Balance");
+    await page.getByText(/Closing debits/).waitFor();
+    console.log(
+      "Browser chart, linked journals, inventory ledger and trial balance verified.",
+    );
     await click("Daily Expenses");
     await page.locator("table.expenses").waitFor();
     step = "mobile";
+
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".gridbox").waitFor();
     assert(

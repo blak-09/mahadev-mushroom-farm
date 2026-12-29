@@ -2,6 +2,8 @@ import type { Row } from "./farm";
 export const detailFields = [
   "purchase",
   "tax",
+  "taxRate",
+  "purchaseId",
   "discount",
   "returnOf",
   "reference",

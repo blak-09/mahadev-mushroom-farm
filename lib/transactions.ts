@@ -10,7 +10,7 @@ import {
   sum,
   validate,
 } from "./farm";
-import { checkActive, norm } from "./masters";
+import { available, checkActive, norm } from "./masters";
 
 const moneyInput = (v: string) => {
   check(
@@ -41,7 +41,75 @@ function uniqueRef(d: Data, ref: string) {
     "Reference already used",
   );
 }
-export function purchase(d: Data, raw: unknown, c: Row): Line[] {
+
+export function lineTax(x: Row) {
+  if (!x.taxRate) return moneyInput(x.tax).toFixed(2);
+  check(
+    !x.tax && /^\d+(\.\d{1,3})?$/.test(x.taxRate) && +x.taxRate <= 100,
+    "Choose either a valid tax rate or a tax amount",
+  );
+  return dec(purchaseTotal(x.qty, x.rate, x.discount, ""))
+    .times(x.taxRate)
+    .div(100)
+    .toFixed(2);
+}
+export function lineAmount(x: Row) {
+  return purchaseTotal(x.qty, x.rate, x.discount, lineTax(x));
+}
+const item = z
+  .object({
+    description: z.string(),
+    unit: z.string(),
+    qty: z.string(),
+    rate: z.string(),
+    discount: z.string().optional(),
+    tax: z.string().optional(),
+    taxRate: z.string().optional(),
+  })
+  .strict();
+export function purchase(
+  d: Data,
+  raw: unknown,
+  c: Row,
+  extra: unknown = [],
+): Line[] {
+  const x = record.parse(raw),
+    items = z.array(item).max(49).parse(extra);
+  if (!items.length) return one(d, x, c);
+  check(!x.returnOf, "Return one item at a time");
+  let remaining = moneyInput(x.initial);
+  const lines: Line[] = [];
+  for (const [i, part] of [x, ...items].entries()) {
+    const next: Row = {
+      ...x,
+      discount: "",
+      tax: "",
+      taxRate: "",
+      ...part,
+      id: i ? crypto.randomUUID() : x.id,
+      initial: "0",
+    };
+    const pair = one(d, next, c),
+      r = pair[0].row;
+    r.purchaseId = x.id;
+    const applied = remaining.gt(r.amount) ? dec(r.amount) : remaining;
+    if (applied.gt(0)) {
+      check(x.method, "Enter payment mode");
+      uniqueRef(d, x.reference);
+      r.method = x.method;
+      r.account = x.account || "";
+      r.reference = x.reference;
+      checkActive(c, r);
+      r.initial = applied.toFixed(2);
+      r.status = applied.eq(r.amount) ? "Paid" : "Partially Paid";
+      remaining = remaining.minus(applied);
+    }
+    lines.push(...pair);
+  }
+  check(remaining.eq(0), "Payment exceeds purchase");
+  return checked(d, lines);
+}
+function one(d: Data, raw: unknown, c: Row): Line[] {
   const x = record.parse(raw),
     id = z.string().uuid().parse(x.id);
   const original = d.expenses.find((r) => r.id === x.returnOf);
@@ -121,7 +189,14 @@ export function purchase(d: Data, raw: unknown, c: Row): Line[] {
   } else {
     checkActive(c, row);
     checkActive(c, { item: row.description });
-    row.tax = moneyInput(x.tax).toString();
+    if (x.taxRate) {
+      check(
+        available(c, "taxRate").includes(x.taxRate),
+        "Choose an active tax rate",
+      );
+      row.taxRate = x.taxRate;
+    }
+    row.tax = lineTax({ ...x, qty: row.qty, rate: row.rate });
     row.discount = moneyInput(x.discount).toString();
     row.amount = purchaseTotal(row.qty, row.rate, row.discount, row.tax);
     row.initial = moneyInput(x.initial).toString();

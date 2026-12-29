@@ -8,6 +8,12 @@ import {
 import { names, Row } from "../lib/farm";
 export const titles: Row = {
   ...names,
+  chart: "Chart of Accounts",
+  journals: "Journal Entries",
+  ledger: "General Ledger",
+  trial: "Trial Balance",
+  cashLedger: "Cash Book · Posted",
+  bankLedger: "Bank Book · Posted",
   outstanding: "Outstanding Payments",
   home: "Dashboard",
   books: "All Workbooks",
@@ -59,6 +65,11 @@ export const groups: [string, any, string[]][] = [
       "disbursements",
       "profit",
     ],
+  ],
+  [
+    "Accounting",
+    Wallet,
+    ["chart", "journals", "cashLedger", "bankLedger", "ledger", "trial"],
   ],
   [
     "Reports",

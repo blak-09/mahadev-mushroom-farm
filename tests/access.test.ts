@@ -45,6 +45,7 @@ function fixture(who: Actor | null) {
     $transaction: async (fn: any) => fn(fake),
     $queryRaw: async () => [],
     settings: {
+      createMany: async () => ({ count: 1 }),
       findMany: async () => [],
       deleteMany: async () => ({ count: 0 }),
       findUnique: async ({ where }: any) =>
@@ -606,4 +607,20 @@ test("expense batch distinguishes an edit from a duplicate and respects finalize
     "expenseTransaction",
     "save",
   ]);
+});
+
+test("ledger and journal role boundaries are enforced at the API", async () => {
+  for (const who of [viewer, staff, admin]) {
+    const { send } = fixture(who);
+    assert.equal(
+      (await send("?ledger&revision=0")).status,
+      who === viewer ? 403 : 200,
+    );
+    for (const action of ["chart", "reverse", "reconcile", "journal"]) {
+      if (who === viewer || (who === staff && action !== "journal"))
+        assert.equal((await send("", { action, revision: 0 })).status, 403);
+    }
+  }
+  assert.equal((await fixture(staff).send("?ledger&revision=1")).status, 409);
+  assert.equal((await fixture(null).send("?ledger&revision=0")).status, 401);
 });

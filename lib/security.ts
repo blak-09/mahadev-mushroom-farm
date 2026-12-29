@@ -135,6 +135,8 @@ export function authorize(u: Actor | null, action: string) {
   if (!u) throw new Denied(401, "Sign in");
   const reader = ["overview", "pdf", "excel"];
   const staff = [
+    "ledger",
+    "journal",
     "purchase",
     "settle",
     "draft",
@@ -147,6 +149,9 @@ export function authorize(u: Actor | null, action: string) {
     "finalize",
   ];
   const restricted = [
+    "chart",
+    "reverse",
+    "reconcile",
     "audit",
     "backup",
     "restore",
