@@ -8,6 +8,7 @@ import {
 import { names, Row } from "../lib/farm";
 export const titles: Row = {
   ...names,
+  outstanding: "Outstanding Payments",
   home: "Dashboard",
   books: "All Workbooks",
   generate: "Generate Report",
@@ -41,8 +42,12 @@ export const groups: [string, any, string[]][] = [
     "Finance",
     Wallet,
     [
+      "purchases",
+      "receipts",
+      "payouts",
       "customers",
       "suppliers",
+      "outstanding",
       "customer",
       "supplier",
       "payments",

@@ -1,5 +1,12 @@
-import { checkMasters, checkActive } from "./masters";
-import { withDetails, saveDetails, detailsId } from "./details";
+import { purchase, settlement } from "./transactions";
+import { returnRow, invoiceTable, reviewExpense } from "./workflows";
+import { linked, norm, checkMasters, checkActive } from "./masters";
+import {
+  detailRegisters,
+  withDetails,
+  saveDetails,
+  detailsId,
+} from "./details";
 import { monthlySheet } from "./expense-sheet";
 import { page, initialPages, normalizeRows } from "./pages";
 import { inspectXlsx } from "./xlsx-safety";
@@ -102,12 +109,12 @@ async function read(t: any) {
     });
     data[k] = normalizeRows(k, rows);
   }
-  await withDetails(t, data.expenses);
+  for (const k of detailRegisters) await withDetails(t, data[k], k);
   return data;
 }
 async function upsert(t: any, k: string, r: Row, d: Data) {
   const data: any = { ...r };
-  if (k === "expenses") await saveDetails(t, data);
+  if (detailRegisters.includes(k)) await saveDetails(t, data, k);
   if (k === "payments") {
     const sale = d.sales.some((s) => s.id === r.invoice);
     data.saleId = sale ? r.invoice : null;
@@ -264,6 +271,11 @@ export function farmHandlers(
                   ? {
                       where: {
                         OR: [
+                          { id: { startsWith: "customer-detail:" } },
+                          { id: { startsWith: "supplier-detail:" } },
+                          { id: { startsWith: "payment-detail:" } },
+                          { id: { startsWith: "account-detail:" } },
+                          { id: { startsWith: "sale-detail:" } },
                           { id: { startsWith: "expense-detail:" } },
                           { id: "farm" },
                           { id: { startsWith: "draft:" } },
@@ -337,6 +349,8 @@ export function farmHandlers(
         "pdf",
         "excel",
         "draft",
+        "purchase",
+        "settle",
         "save",
         "import",
         "delete",
@@ -381,8 +395,15 @@ export function farmHandlers(
       if (!id && !b.book && !Object.hasOwn(names, k))
         throw new Denied(400, "Unknown report");
       const f = b.filter || {},
-        d = saved ? null : enrich(await read(db), f.to);
-      const tab = saved?.table || (!b.book && present(report(d!, k, f), c)),
+        d = saved ? null : enrich(await read(db), b.invoice ? undefined : f.to);
+      if (b.invoice)
+        check(
+          !id && k === "sales" && action === "pdf" && !b.book,
+          "Choose a posted sale",
+        );
+      const tab = b.invoice
+          ? invoiceTable(d!, b.invoice)
+          : saved?.table || (!b.book && present(report(d!, k, f), c)),
         style = saved?.style || {
           ...c,
           orientation: b.orientation || c.orientation,
@@ -416,7 +437,12 @@ export function farmHandlers(
 
       if (b.expenseMonth) {
         check(!saved && k === "expenses" && d, "Select the expense register");
-        monthlySheet(book, c, d.expenses, b.expenseMonth);
+        monthlySheet(
+          book,
+          c,
+          d.expenses.filter((r) => !r.purchase),
+          b.expenseMonth,
+        );
       } else if (b.book)
         excelBook(
           book,
@@ -479,7 +505,29 @@ export function farmHandlers(
             after: any = null,
             target = String(k || id || action),
             result: any = {};
-          if (["save", "delete", "import"].includes(action)) {
+          if (action === "purchase" || action === "settle") {
+            const d = await read(t),
+              configNow = await config(t);
+            const lines =
+              action === "purchase"
+                ? purchase(d, b.entry, configNow)
+                : settlement(d, b.entry, b.allocations, configNow);
+            const head = lines[0].row;
+            target = action + " · " + head.id;
+            if (action === "purchase") {
+              check(
+                !(await t.report.findFirst({
+                  where: { lockKey: "expenses:" + head.date },
+                })),
+                "Expense date is finalized",
+              );
+              if (b.file)
+                head.attachment = (await attach(t, b.file, u.name)).id;
+            }
+            for (const line of lines) await upsert(t, line.k, line.row, d);
+            after = lines;
+            result.id = head.id;
+          } else if (["save", "delete", "import"].includes(action)) {
             check(Object.hasOwn(models, k), "Invalid register");
             const d = await read(t),
               locks = await t.report.findMany({
@@ -513,12 +561,108 @@ export function farmHandlers(
               );
               seen.add(input.id);
               const old = byId.get(input.id);
+              check(
+                !old?.purchase &&
+                  !old?.settlementId &&
+                  !old?.side &&
+                  !(
+                    k === "stock" &&
+                    d.expenses.some((p) => p.purchase && p.id === input.id)
+                  ),
+                "Linked posting is locked",
+              );
+              if (
+                old &&
+                ["customers", "suppliers"].includes(k) &&
+                old.name !== input.name
+              )
+                check(
+                  !d.accounts.some(
+                    (a) =>
+                      a.side === (k === "customers" ? "In" : "Out") &&
+                      a.counterparty === old.name,
+                  ),
+                  "Party has linked settlements",
+                );
+              if (k === "payments" && old)
+                check(
+                  !d.expenses.some((r) => r.returnOf === old.invoice),
+                  "Payment linked to a purchase return is locked",
+                );
               guardAdjustment(u, k, old, input, action === "delete");
-              const r = action === "delete" ? null : clean(k, input);
+              if (k === "payments" && old)
+                check(
+                  !d.sales.some((r) => r.returnOf === old.invoice),
+                  "Receipt linked to credited sale is locked",
+                );
+
+              if (k === "sales") {
+                check(
+                  !old?.returnOf &&
+                    !d.sales.some((x) => x.returnOf === input.id),
+                  "Sales with credits are locked",
+                );
+                if (input.returnOf)
+                  check(
+                    !old && action === "save" && a.length === 1,
+                    "Post one new return at a time",
+                  );
+              }
+              if (k === "expenses" && action === "delete")
+                check(
+                  !old?.approval &&
+                    !d.expenses.some((x) => x.repeatOf === input.id),
+                  "Reviewed or recurring expense is linked",
+                );
+              let r =
+                action === "delete"
+                  ? null
+                  : k === "sales" && input.returnOf
+                    ? returnRow(d, input)
+                    : clean(k, input);
+              if (r && k === "expenses") {
+                r.repeatOf = input.repeatOf || "";
+                r = reviewExpense(d, r, old, admin, b.decision, u.name);
+                if (r.repeatOf)
+                  check(
+                    !after.some(
+                      (p: Row) =>
+                        p.repeatOf === r!.repeatOf &&
+                        p.date.slice(0, 7) === r!.date.slice(0, 7),
+                    ),
+                    "Duplicate monthly expense",
+                  );
+              }
+              if (r && k === "sales" && old) r.sourceRow = old.sourceRow || "";
+
               if (action === "import")
                 check(!old, "Import cannot replace existing records");
               if (r) {
-                checkActive(c, r, old);
+                if (k === "payments")
+                  check(
+                    !d.accounts.some(
+                      (a) => a.side && norm(a.reference) === norm(r!.reference),
+                    ),
+                    "Reference already used",
+                  );
+                if (k === "expenses" && r.bill)
+                  check(
+                    !d.expenses.some(
+                      (x) =>
+                        x.purchase &&
+                        x.vendor === r!.vendor &&
+                        norm(x.bill) === norm(r!.bill),
+                    ),
+                    "Purchase already posted",
+                  );
+                if (linked[k] && old?.name !== r.name)
+                  check(
+                    ![...byId.values()].some(
+                      (x) => x.id !== r!.id && norm(x.name) === norm(r!.name),
+                    ),
+                    "Duplicate master name",
+                  );
+                if (!r.returnOf) checkActive(c, r, old);
                 if (k === "expenses" && old) r.sourceRow = old.sourceRow || "";
               }
               if (old) before.push(old);
@@ -554,8 +698,8 @@ export function farmHandlers(
             validate(d);
             if (b.draftKey?.startsWith("draft:" + u.id + ":"))
               await t.settings.deleteMany({ where: { id: b.draftKey } });
-            if (action === "delete" && k === "expenses")
-              await t.settings.deleteMany({ where: { id: detailsId(id) } });
+            if (action === "delete" && detailRegisters.includes(k))
+              await t.settings.deleteMany({ where: { id: detailsId(id, k) } });
             if (action === "delete")
               await (t as any)[models[k]].delete({ where: { id } });
             for (const x of after) {
@@ -580,8 +724,16 @@ export function farmHandlers(
               !(await t.report.findFirst({ where: { lockKey: key } })),
               "Already finalized",
             );
+            const source = await read(t);
+            if (k === "expenses")
+              check(
+                !source.expenses.some(
+                  (r) => r.date === b.date && r.approval === "Pending",
+                ),
+                "Review pending expenses first",
+              );
             const table = present(
-              report(enrich(await read(t), b.date), k, {
+              report(enrich(source, b.date), k, {
                 from: b.date,
                 to: b.date,
               }),

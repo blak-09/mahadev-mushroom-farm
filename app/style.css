@@ -917,6 +917,23 @@ a {
   input {
   width: 200px;
 }
+.gridTable .selected-entry td {
+  box-shadow: inset 0 -2px #287951;
+}
+.gridTable:is(.sales, .expenses) tbody td:nth-child(2) {
+  position: sticky;
+  left: 0;
+  background: white;
+  z-index: 1;
+}
+.gridTable:is(.sales, .expenses) thead,
+.gridTable:is(.sales, .expenses) tfoot {
+  z-index: 2;
+}
+.gridTable:is(.sales, .expenses) thead tr:last-child th:nth-child(2) {
+  position: sticky;
+  left: 0;
+}
 .resize-column {
   position: absolute;
   right: 0;

@@ -1,3 +1,7 @@
+import { InlineMasters } from "./inline-masters";
+import { isRetired } from "../lib/masters";
+import { SaleActions, ExpenseReview } from "./row-actions";
+import { posted, dueExpenses } from "../lib/workflows";
 import { useEffect, useState, useRef } from "react";
 import {
   Save,
@@ -36,7 +40,14 @@ import {
   models,
   enrich,
 } from "../lib/farm";
-import { report, Table, filterData, metrics } from "../lib/reports";
+import { agingReport, outstanding } from "../lib/outstanding";
+import {
+  cashDocuments,
+  report,
+  Table,
+  filterData,
+  metrics,
+} from "../lib/reports";
 import { masters, available, rateFor } from "../lib/masters";
 import { expenseKeys, expenseHeaders } from "../lib/expense-sheet";
 import { salesSummary, packs, packTotal } from "../lib/summary";
@@ -204,9 +215,66 @@ export function TableView() {
     </div>
   );
 }
+function PartyHistory({ party, buyer }: { party: Row; buyer: boolean }) {
+  const { raw, c } = useFarm(),
+    to = today(),
+    d = enrich(raw, to),
+    key = buyer ? "party" : "vendor",
+    kind = buyer ? "receivables" : "payables",
+    f = { from: "1900-01-01", to, [key]: party.name };
+  const docs = d[buyer ? "sales" : "expenses"].filter(
+    (x) => x[key] === party.name,
+  );
+  const purchases = docs.filter((x) => buyer || x.purchase);
+  const latest = purchases
+    .filter((x) => !x.returnOf)
+    .map((x) => x.date)
+    .sort()
+    .at(-1);
+  const cash = cashDocuments(d, buyer ? "In" : "Out").filter(
+    (x) => x.counterparty === party.name,
+  );
+  const credits = cashDocuments(d, buyer ? "Out" : "In").filter(
+    (x) => x.returnOf && x[key] === party.name,
+  );
+  const unpaid = outstanding(d, kind, f);
+  return (
+    <section>
+      <div className="actions bar">
+        <strong>
+          {party.name} · {isRetired(c, key, party.name) ? "Inactive" : "Active"}
+        </strong>
+        <small>ID {party.id}</small>
+        <span>
+          {buyer ? "Sales" : "Purchases"} {money(sum(purchases, "amount"))}
+        </span>
+        <span>
+          {buyer ? "Received" : "Paid"} after refunds{" "}
+          {money(net(sum(cash, "amount"), sum(credits, "amount")))}
+        </span>
+        <span>
+          Outstanding{" "}
+          {unpaid.some((r) => !known(r.pending))
+            ? "Unconfirmed"
+            : money(sum(unpaid, "pending"))}
+        </span>
+        <span>Last purchase {latest ? fmt(latest) : "—"}</span>
+      </div>
+      <details>
+        <summary>Invoice, return and payment history</summary>
+        <DataTable t={report(d, buyer ? "customer" : "supplier", f)} />
+      </details>
+      <details>
+        <summary>Outstanding by age</summary>
+        <DataTable t={agingReport(d, kind, f)} />
+      </details>
+    </section>
+  );
+}
 export function Grid() {
   const {
     page: k,
+    sheetDirty,
     day,
     setDay,
     raw,
@@ -227,7 +295,16 @@ export function Grid() {
     allCols = fields[k].split(" "),
     lock = state.history.find((h: any) => h.lockKey === k + ":" + day),
     locked = !edit || (!!lock && isDay);
-  const list = raw[k].filter((r) => !isDay || r.date === day);
+  const lockedRow = (r?: Row) =>
+    !!r &&
+    (!!r.returnOf ||
+      !!r.side ||
+      !!r.settlementId ||
+      (k === "stock" &&
+        raw.expenses.some((p) => p.purchase && p.id === r.id)) ||
+      r.approval === "Approved" ||
+      (k === "sales" && raw.sales.some((x) => x.returnOf === r.id)));
+  const list = raw[k].filter((r) => !r.purchase && (!isDay || r.date === day));
   function blank(): Row {
     const r: Row = { id: crypto.randomUUID() };
     if (isDay || allCols.includes("date")) r.date = day;
@@ -262,6 +339,9 @@ export function Grid() {
       })
     );
   }
+  const [search, find] = useState(""),
+    [order, sort] = useState<number[] | null>(null),
+    [sortKey, sortBy] = useState("");
   const [extra, toggle] = useState(false),
     [rows, set] = useState<Row[]>(original),
     [dirty, mark] = useState(false),
@@ -280,6 +360,8 @@ export function Grid() {
     "draft:" + state.user.id + ":" + k + ":" + (isDay ? day : "all");
   useEffect(() => {
     set(original());
+    sort(null);
+    find("");
     mark(false);
     status("");
     undo.current = [];
@@ -316,6 +398,19 @@ export function Grid() {
     };
   }, [day, lock?.id]);
   useEffect(() => {
+    if (!dirty && !busy) {
+      set(original());
+      undo.current = [];
+      redo.current = [];
+    }
+  }, [state.revision]);
+  useEffect(() => {
+    sheetDirty.current = dirty;
+    return () => {
+      sheetDirty.current = false;
+    };
+  }, [dirty, sheetDirty]);
+  useEffect(() => {
     if (!dirty || busy) return;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -336,8 +431,9 @@ export function Grid() {
       clearTimeout(id);
       window.removeEventListener("beforeunload", warn);
     };
-  }, [rows, dirty, busy]);
+  }, [rows, dirty, busy, state.revision]);
   function update(a: Row[]) {
+    if (a.length !== rows.length) sort(null);
     undo.current.push(rows);
     if (undo.current.length > 80) undo.current.shift();
     redo.current = [];
@@ -349,6 +445,7 @@ export function Grid() {
     const from = revert ? undo : redo,
       to = revert ? redo : undo;
     if (from.current.length) {
+      sort(null);
       to.current.push(rows);
       set(from.current.pop()!);
       mark(true);
@@ -361,6 +458,7 @@ export function Grid() {
     x === "pending" ||
     (x === "amount" && invoice);
   function write(a: Row[], i: number, x: string, v: string) {
+    if (lockedRow(a[i])) return;
     if (compact && x === "date" && v !== day) {
       notify("Switch to the matching day before entering expenses");
       return;
@@ -404,13 +502,24 @@ export function Grid() {
     update(a);
   }
   const enriched = enrich(raw),
-    invoices = [...enriched.sales, ...enriched.expenses];
+    invoices = [
+      ...enriched.sales.filter((r) => !r.returnOf),
+      ...enriched.expenses.filter((r) => !r.returnOf),
+    ];
   const choicesFor: Record<string, string[]> = {
     ...choices(k),
-    party: raw.customers.map((x) => x.name),
-    vendor: raw.suppliers.map((x) => x.name),
+    repeat: ["Monthly"],
+    approval: ["Pending"],
+    party: raw.customers
+      .filter((r) => !isRetired(c, "party", r.name))
+      .map((x) => x.name),
+    vendor: raw.suppliers
+      .filter((r) => !isRetired(c, "vendor", r.name))
+      .map((x) => x.name),
     batch: raw.batches.map((x) => x.name),
-    room: raw.rooms.map((x) => x.name),
+    room: raw.rooms
+      .filter((r) => !isRetired(c, "room", r.name))
+      .map((x) => x.name),
     invoice: invoices.map((x) => x.id),
   };
   for (const key of [...Object.keys(masters), "destination"]) {
@@ -425,7 +534,9 @@ export function Grid() {
       recent,
     );
   }
-  choicesFor.batch = raw.batches.map((b) => b.name + " " + b.room);
+  choicesFor.batch = raw.batches
+    .filter((r) => !isRetired(c, "batch", r.name))
+    .map((b) => b.name + " " + b.room);
 
   const filled = (r: Row) =>
     allCols.some((x) => !auto(x) && x !== "date" && !!r[x]);
@@ -434,9 +545,16 @@ export function Grid() {
   const calc = rows.map((r) => {
     const a = { ...r };
     if (compact && filled(r)) a.serial = String(++serial);
+    if (k === "sales" && lockedRow(r))
+      return enriched.sales.find((x) => x.id === r.id) || r;
     if (invoice) {
       a.amount =
         known(r.qty) && known(r.rate) ? dec(r.qty).mul(r.rate).toFixed(2) : "";
+      if (k === "sales" && r.discount)
+        a.amount =
+          known(r.discount) && known(a.amount)
+            ? dec(a.amount).minus(r.discount).toFixed(2)
+            : "";
       const later = sum(receipts.get(r.id) || [], "amount");
       if (r.status === "Paid") a.initial = a.amount;
       if (+later && known(a.amount) && known(a.initial || 0)) {
@@ -461,15 +579,50 @@ export function Grid() {
         : "";
     return a;
   });
-  const valid = calc.filter(filled);
-  const { pager, start, size, setPage } = usePager(calc.length, k + day);
+  const entered = calc.filter(filled),
+    valid = entered.filter(posted);
+  const scheduled =
+    k === "expenses"
+      ? dueExpenses(
+          [...raw.expenses, ...rows.filter((r) => !baseline.has(r.id))],
+          day,
+        )
+      : [];
+  const visible = order?.filter((n) => !!calc[n]) ?? calc.map((_, n) => n);
+  const { pager, start, size, setPage } = usePager(visible.length, k + day);
+  function viewSheet(reverse = false) {
+    const indices = calc
+      .map((_, i) => i)
+      .filter(
+        (n) =>
+          filled(calc[n]) &&
+          Object.values(calc[n]).some((v) =>
+            String(v).toLowerCase().includes(search.trim().toLowerCase()),
+          ),
+      );
+    if (!indices.length) return notify("No matching rows");
+    if (sortKey)
+      indices.sort((a, b) => {
+        const x = calc[a][sortKey] || "",
+          y = calc[b][sortKey] || "";
+        return (
+          (reverse ? -1 : 1) *
+          (known(x) && known(y)
+            ? dec(x).cmp(y)
+            : x.localeCompare(y, undefined, { numeric: true }))
+        );
+      });
+    sort(indices);
+    setPage(0);
+    focus([indices[0], 0]);
+  }
   async function save() {
-    if (!valid.length) return notify("Enter at least one row");
-    if (k === "expenses" && valid.some((r) => !r.treatment)) {
+    if (!entered.length) return notify("Enter at least one row");
+    if (k === "expenses" && entered.some((r) => !r.treatment)) {
       toggle(true);
       return notify("Select classification for every expense in details");
     }
-    const ids = new Set(valid.map((r) => r.id));
+    const ids = new Set(entered.map((r) => r.id));
     if (list.some((x) => !ids.has(x.id)))
       return notify("Use the trash icon to delete saved rows.");
     const edits = rows.filter((r) => ids.has(r.id) && changed(r));
@@ -491,7 +644,7 @@ export function Grid() {
     loading(false);
   }
   useEffect(() => {
-    focus([start, 0]);
+    focus([visible[start] ?? 0, 0]);
   }, [start]);
   const [i, j] = active,
     x = cols[j],
@@ -659,11 +812,73 @@ export function Grid() {
       {k === "expenses" && (
         <div className="actions bar">
           <b>Day {money(sum(valid, "amount"))}</b>
+          {!locked && scheduled.length > 0 && (
+            <button
+              onClick={() => {
+                const copies = scheduled.map((r) => ({
+                  ...r,
+                  id: crypto.randomUUID(),
+                  date: day,
+                  repeat: "",
+                  repeatOf: r.id,
+                  bill: "",
+                  attachment: "",
+                  sourceRow: "",
+                  approval: "Pending",
+                  reviewer: "",
+                  method: "",
+                  initial: "",
+                  status: "Unpaid",
+                  due: "",
+                }));
+                const at = rows.filter(filled).length;
+                update([
+                  ...rows.filter(filled),
+                  ...copies,
+                  ...rows.filter((r) => !filled(r)),
+                ]);
+                setPage(Math.floor(at / size));
+                focus([at, 0]);
+              }}
+            >
+              Prepare {scheduled.length} monthly expenses
+            </button>
+          )}
+          {!locked && current && !lockedRow(current) && filled(current) && (
+            <>
+              {!current.repeatOf && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={current.repeat === "Monthly"}
+                    onChange={(e) =>
+                      change(i, "repeat", e.target.checked ? "Monthly" : "")
+                    }
+                  />{" "}
+                  Repeat monthly
+                </label>
+              )}
+              {!baseline.get(current.id)?.approval && (
+                <label>
+                  <input
+                    type="checkbox"
+                    checked={current.approval === "Pending"}
+                    onChange={(e) =>
+                      change(i, "approval", e.target.checked ? "Pending" : "")
+                    }
+                  />{" "}
+                  Request approval
+                </label>
+              )}
+            </>
+          )}
           <span>
             Saved month{" "}
             {money(
               sum(
-                raw.expenses.filter((r) => r.date.startsWith(day.slice(0, 7))),
+                enriched.expenses.filter(
+                  (r) => !r.purchase && r.date.startsWith(day.slice(0, 7)),
+                ),
                 "amount",
               ),
             )}
@@ -692,7 +907,7 @@ export function Grid() {
           >
             Monthly Excel
           </button>
-          {compact && current && !locked && (
+          {compact && current && !locked && !lockedRow(current) && (
             <label>
               Classification{" "}
               <select
@@ -708,6 +923,110 @@ export function Grid() {
           )}
         </div>
       )}
+      {invoice && (
+        <div className="actions bar">
+          <input
+            type="search"
+            aria-label="Find in sheet"
+            placeholder="Find in sheet"
+            value={search}
+            onChange={(e) => find(e.target.value)}
+          />
+          <button
+            disabled={!search || !!order}
+            onClick={() => {
+              const matches = calc
+                .map((r, n) =>
+                  filled(r) &&
+                  Object.values(r).some((v) =>
+                    String(v).toLowerCase().includes(search.toLowerCase()),
+                  )
+                    ? n
+                    : -1,
+                )
+                .filter((n) => n >= 0);
+              const n = matches.find((n) => n > i) ?? matches[0];
+              if (n === undefined) return notify("No matching rows");
+              setPage(Math.floor(n / size));
+              focus([n, 0]);
+              requestAnimationFrame(() =>
+                container.current
+                  ?.querySelector('[data-pos="' + n + '-0"]')
+                  ?.scrollIntoView({ block: "nearest" }),
+              );
+            }}
+          >
+            Find next
+          </button>
+          <select
+            value={sortKey}
+            aria-label="Sort column"
+            onChange={(e) => sortBy(e.target.value)}
+          >
+            <option value="">Original order</option>
+            {cols.map((x) => (
+              <option key={x} value={x}>
+                {compact ? expenseHeaders[cols.indexOf(x)] : label[x]}
+              </option>
+            ))}
+          </select>
+          <button onClick={() => viewSheet()}>
+            {sortKey ? "Sort ↑" : "Filter"}
+          </button>
+          {sortKey && <button onClick={() => viewSheet(true)}>Sort ↓</button>}
+          {order && (
+            <>
+              <button
+                onClick={() => {
+                  sort(null);
+                  find("");
+                  sortBy("");
+                  setPage(0);
+                  focus([0, 0]);
+                }}
+              >
+                Clear view
+              </button>
+              <small>
+                {visible.length} rows · totals, saving and exports cover the
+                whole day
+              </small>
+            </>
+          )}
+          {k === "sales" && current && !locked && !lockedRow(current) && (
+            <label>
+              Discount (INR){" "}
+              <input
+                value={current.discount || ""}
+                onChange={(e) => change(i, "discount", e.target.value)}
+              />
+            </label>
+          )}
+          {k === "expenses" && entered.some((r) => !posted(r)) && (
+            <small>
+              Pending and rejected rows are excluded from posted totals.
+            </small>
+          )}
+        </div>
+      )}
+      {k === "sales" && current && baseline.has(current.id) && (
+        <SaleActions
+          key={current.id}
+          sale={baseline.get(current.id)!}
+          dirty={dirty}
+        />
+      )}
+      {k === "expenses" && current && baseline.get(current.id)?.approval && (
+        <ExpenseReview row={baseline.get(current.id)!} dirty={dirty} />
+      )}
+      {["customers", "suppliers"].includes(k) &&
+        current &&
+        baseline.has(current.id) && (
+          <PartyHistory
+            party={baseline.get(current.id)!}
+            buyer={k === "customers"}
+          />
+        )}
       {customer && (
         <div className="actions bar">
           <strong>{customer.name}</strong>
@@ -716,12 +1035,21 @@ export function Grid() {
             ? "Unconfirmed"
             : money(
                 dec(customer.opening || 0)
+                  .minus(
+                    sum(
+                      enriched.accounts.filter(
+                        (a) =>
+                          a.side === "In" && a.counterparty === customer.name,
+                      ),
+                      "available",
+                    ),
+                  )
                   .plus(sum(balances, "pending"))
                   .toString(),
               )}
           {rate && (
             <button
-              disabled={locked}
+              disabled={locked || lockedRow(current)}
               onClick={() => change(i, "rate", rate.rate)}
             >
               {rate.label} {money(rate.rate)} · Apply
@@ -732,19 +1060,7 @@ export function Grid() {
       {invoice && admin && (
         <details>
           <summary>Manage choices</summary>
-          <div className="actions">
-            {[
-              k === "sales" ? "customers" : "suppliers",
-              "batches",
-              "rooms",
-              "settings",
-            ].map((key) => (
-              <button key={key} disabled={dirty} onClick={() => go(key)}>
-                {key === "settings" ? "Master data" : names[key]}
-              </button>
-            ))}
-            {dirty && <small>Save entries before leaving this sheet.</small>}
-          </div>
+          <InlineMasters />
         </details>
       )}
       {invoice && current && filled(current) && (
@@ -752,7 +1068,7 @@ export function Grid() {
           <span>
             Row {i + 3} · Paid{" "}
             {known(current.pending)
-              ? money(net(current.amount, current.pending))
+              ? money(current.paid || net(current.amount, current.pending))
               : "Unconfirmed"}{" "}
             · Due {money(current.pending)}
           </span>
@@ -762,11 +1078,19 @@ export function Grid() {
               {p.notes}
             </small>
           ))}
-          {!locked && (
+          {!locked && !current.returnOf && (
             <button
               onClick={() => {
                 const copy = {
                   ...current,
+                  repeatOf: "",
+                  repeat: "",
+                  approval: "",
+                  reviewer: "",
+                  reference: "",
+                  paid: "",
+                  credited: "",
+                  state: "",
                   id: crypto.randomUUID(),
                   status: "",
                   initial: "",
@@ -795,13 +1119,19 @@ export function Grid() {
         <em>fx</em>
         <input
           aria-label="Formula bar"
-          disabled={locked || auto(x) || (x === "status" && !!history.length)}
+          disabled={
+            locked ||
+            lockedRow(current) ||
+            auto(x) ||
+            (x === "status" && !!history.length)
+          }
           value={
             x === "amount" && invoice && !compact
               ? "=ROUND(" +
                 (k === "sales" ? "H" + (i + 3) + "*I" : "G" + (i + 3) + "*I") +
                 (i + 3) +
-                ",2)"
+                ",2)" +
+                (current?.discount ? "-" + current.discount : "")
               : calc[i]?.[x] || ""
           }
           onChange={(e) => change(i, x, e.target.value)}
@@ -835,7 +1165,11 @@ export function Grid() {
               const [di, dj] = move[e.key];
               container.current
                 ?.querySelector<HTMLElement>(
-                  '[data-pos="' + (i + di) + "-" + (j + dj) + '"]',
+                  '[data-pos="' +
+                    visible[visible.indexOf(i) + di] +
+                    "-" +
+                    (j + dj) +
+                    '"]',
                 )
                 ?.focus();
             }
@@ -843,6 +1177,10 @@ export function Grid() {
           onPaste={(e) => {
             if (locked) return;
             const s = e.clipboardData.getData("text/plain");
+            if (order && /[\t\n]/.test(s)) {
+              e.preventDefault();
+              return notify("Clear the sorted view before pasting a range");
+            }
             if (!/[\t\n]/.test(s)) return;
             e.preventDefault();
             if (
@@ -933,10 +1271,16 @@ export function Grid() {
             </tr>
           </thead>
           <tbody>
-            {calc.slice(start, start + size).map((r, offset) => {
-              const i = start + offset;
+            {visible.slice(start, start + size).map((i) => {
+              const r = calc[i];
               return (
-                <tr key={r.id}>
+                <tr
+                  key={r.id}
+                  className={invoice && active[0] === i ? "selected-entry" : ""}
+                  onClick={() => {
+                    if (invoice && active[0] !== i) focus([i, 0]);
+                  }}
+                >
                   <th title={r.id}>{i + 3}</th>
                   {cols.map((x, j) => {
                     const v =
@@ -960,6 +1304,7 @@ export function Grid() {
                             : v,
                         disabled:
                           locked ||
+                          lockedRow(r) ||
                           (x === "status" && !!receipts.get(r.id)?.length) ||
                           (compact && x === "amount"
                             ? !!r.qty && +r.qty !== 1
@@ -973,7 +1318,7 @@ export function Grid() {
                             {v && (
                               <a href={"/api/farm?attachment&id=" + v}>Bill</a>
                             )}
-                            {!locked && (
+                            {!locked && !lockedRow(r) && (
                               <label>
                                 <Upload size={16} />
                                 <input
@@ -1004,6 +1349,8 @@ export function Grid() {
                           [
                             "status",
                             "movement",
+                            "approval",
+                            "repeat",
                             "treatment",
                             "invoice",
                           ].includes(x) ? (
@@ -1045,26 +1392,30 @@ export function Grid() {
                     );
                   })}
                   <td>
-                    {!locked && (
-                      <button
-                        title="Delete row"
-                        onClick={async () => {
-                          if (raw[k].some((x) => x.id === r.id)) {
-                            if (
-                              !confirm("Remove this saved record?") ||
-                              !(await run({ action: "delete", k, id: r.id }))
-                            )
-                              return;
-                          }
-                          const a = rows.filter((x) => x.id !== r.id);
-                          set(a);
-                          undo.current = [];
-                          focus([0, 0]);
-                        }}
-                      >
-                        <Trash2 />
-                      </button>
-                    )}
+                    {r.approval && <small>{r.approval}</small>}
+                    {!locked &&
+                      !lockedRow(r) &&
+                      !baseline.get(r.id)?.approval && (
+                        <button
+                          title="Delete row"
+                          onClick={async () => {
+                            if (raw[k].some((x) => x.id === r.id)) {
+                              if (
+                                !confirm("Remove this saved record?") ||
+                                !(await run({ action: "delete", k, id: r.id }))
+                              )
+                                return;
+                            }
+                            sort(null);
+                            const a = rows.filter((x) => x.id !== r.id);
+                            set(a);
+                            undo.current = [];
+                            focus([0, 0]);
+                          }}
+                        >
+                          <Trash2 />
+                        </button>
+                      )}
                   </td>
                 </tr>
               );

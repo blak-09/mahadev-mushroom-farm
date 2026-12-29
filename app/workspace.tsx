@@ -41,6 +41,8 @@ import {
 } from "../lib/farm";
 import { metrics } from "../lib/reports";
 import { Context, post, saveUrl, useFarm } from "./context";
+import { Transactions } from "./transactions";
+import Outstanding from "./outstanding";
 import Dashboard from "./dashboard";
 import { Grid, TableView } from "./grid";
 import { Books, ImportSheet, Admin, Generator } from "./tools";
@@ -134,6 +136,7 @@ export default function Workspace() {
     [file, show] = useState<any>(),
     [busy, loading] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const sheetDirty = useRef(false);
   const rev = useRef(0);
   const sequence = useRef(0);
   async function refresh() {
@@ -175,7 +178,13 @@ export default function Workspace() {
     }
   }, [message]);
   function go(k: string) {
+    if (
+      sheetDirty.current &&
+      !confirm("Leave this sheet? Unposted changes may be lost.")
+    )
+      return;
     goto(k);
+    if (["purchases", "receipts", "payouts"].includes(k)) setF(initial());
     modal("");
     query("");
     if (innerWidth < 900) collapse(true);
@@ -350,11 +359,13 @@ export default function Workspace() {
       !state.history.some((h: any) => h.lockKey === k + ":" + today())
     )
       alerts.push(["Draft · " + names[k], k]);
-  const options = Object.keys(titles).filter(
-    (k) =>
-      admin ||
-      !["users", "backup", "settings", "templates", "logs"].includes(k),
-  );
+  const options = Object.keys(titles)
+    .filter((x) => !["receivables", "payables"].includes(x))
+    .filter(
+      (k) =>
+        admin ||
+        !["users", "backup", "settings", "templates", "logs"].includes(k),
+    );
   const matches = [
     ...options.map((k) => [titles[k], k]),
     ...Object.keys(models).flatMap((k) =>
@@ -380,6 +391,7 @@ export default function Workspace() {
         c,
         f,
         setF,
+        sheetDirty,
         go,
         run,
         download: output,
@@ -554,6 +566,10 @@ export default function Workspace() {
             </div>
             {page === "home" ? (
               <Dashboard />
+            ) : ["purchases", "receipts", "payouts"].includes(page) ? (
+              <Transactions key={page} />
+            ) : page === "outstanding" ? (
+              <Outstanding />
             ) : models[page] ? (
               <Grid key={page} />
             ) : page === "books" ? (

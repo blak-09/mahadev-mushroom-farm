@@ -42,6 +42,7 @@ import {
   names,
   known,
 } from "../lib/farm";
+import { outstanding } from "../lib/outstanding";
 import { metrics, filterData } from "../lib/reports";
 const colors = [
   "#18734a",
@@ -74,8 +75,9 @@ export default function Dashboard() {
     [trend, line] = useState(0),
     [segment, pie] = useState(0),
     [tab, switchTab] = useState(0);
-  const a = filterData(d, f),
-    m = metrics(a),
+  const a = filterData(d, f);
+  a.expenses = a.expenses.filter((r) => !r.purchase);
+  const m = metrics(a),
     { sales: s, expenses: e, harvest: h } = a;
   const cash = (yes: boolean) => {
     const a = register(d).filter((x) =>
@@ -90,13 +92,25 @@ export default function Dashboard() {
     ["Total Sales", money(m.revenue), "sales"],
     ["Total Expenses", money(m.expenses), "expenses"],
     ["Payments Received", money(m.receipts), "payments"],
-    ["Pending Customers", money(sum(d.sales, "pending", true)), "customer"],
-    ["Pending Suppliers", money(sum(d.expenses, "pending", true)), "supplier"],
+    [
+      "Pending Customers",
+      money(sum(outstanding(d, "receivables", { to: f.to }), "pending", true)),
+      "outstanding",
+    ],
+    [
+      "Pending Suppliers",
+      money(sum(outstanding(d, "payables", { to: f.to }), "pending", true)),
+      "outstanding",
+    ],
     ["Cash Balance", cash(true), "cash"],
     ["Bank Balance", cash(false), "bank"],
     ["Operating Expenses", money(m.operating), "profit"],
     ["Operating Surplus", money(m.surplus), "profit"],
-    ["Surplus / Sales", known(m.surplusRate) ? m.surplusRate + "%" : NA, "profit"],
+    [
+      "Surplus / Sales",
+      known(m.surplusRate) ? m.surplusRate + "%" : NA,
+      "profit",
+    ],
     ["Average Selling Price / kg", money(m.average), "monthly"],
     ["Operating Expenses / kg Produced", money(m.operatingPerKg), "batch"],
   ];

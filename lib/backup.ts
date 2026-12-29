@@ -48,7 +48,9 @@ export function validateTables(data: any) {
     data.settings.some(
       (r: any) =>
         r.id !== "farm" &&
-        !/^expense-detail:[a-f0-9-]{36}$/i.test(r.id) &&
+        !/^(expense|sale|account|payment|customer|supplier)-detail:[a-f0-9-]{36}$/i.test(
+          r.id,
+        ) &&
         !r.id.startsWith("draft:"),
     )
   )
@@ -90,6 +92,11 @@ export async function replaceArchive(
         ? {
             where: {
               OR: [
+                { id: { startsWith: "customer-detail:" } },
+                { id: { startsWith: "supplier-detail:" } },
+                { id: { startsWith: "payment-detail:" } },
+                { id: { startsWith: "account-detail:" } },
+                { id: { startsWith: "sale-detail:" } },
                 { id: { startsWith: "expense-detail:" } },
                 { id: "farm" },
                 { id: { startsWith: "draft:" } },

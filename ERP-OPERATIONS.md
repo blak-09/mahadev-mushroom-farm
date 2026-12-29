@@ -1,13 +1,21 @@
-# First ERP increment · local review
+# ERP workflow guide · local review
 
 ## What's available
 
-The existing farm workspace, login, report history, audit, drafts, workbooks and transaction API remain in use. No new route, role, table or database migration is required. The code has not been published.
+The existing farm workspace, login, report history, audit, drafts, workbooks and transaction API remain in use. No new route, role, table or database migration is required. The initial spreadsheet improvements were released in 826cb05. The following workflow changes are local.
 
 1. As Administrator, open Administration → Settings → Master data. Manage named choices, deactivate obsolete names and set optional product rates. Save changes before navigating away. Retiring a name prevents new use and keeps existing history. A replacement name does not relabel posted transactions. Customer, supplier, room and batch links go to their existing registers. Category and tax lists are choices only. No tax liability is calculated.
 2. In Daily Sales select the batch with room, then confirm the harvest flush, product, party and actual kg. Apply a previous or default rate only after checking it. Enter the primary box count and describe additional components using a plus sign and count. A trailing P is plastic. PB is counted separately with no inferred kg conversion. A question mark means the packing count needs review. Sales, Excel and PDF totals share this logic.
 3. In Daily Expenses choose the report date, select a row and enter the amount in the template. Select the classification for the row. Show details for quantity × rate, supplier references, payment status, attachment and due date. Use the original detailed view for quantities other than one. Draft saves do not affect the ledger. Save posts the entries.
 4. Monthly Excel exports the selected calendar month from saved expenses with a frozen heading, serial formulas, drop-down lists and daily and category totals. This is a newly generated report. Keep the source workbook for its original drawings and formatting. For full details and payment fields use the regular Excel export.
+
+## Sales and expense controls
+
+- **Manage choices** opens the administrator’s register editor and master lists inside the daily sheet. Save a register entry separately from named choices. Deactivate linked names instead of deleting history. Use Find next to jump between matches, or apply a filter and a sort column. The visible subset does not change the daily total or which edits are saved. Clear the view before pasting multiple rows.
+- **Discount** is an invoice-level INR amount on one sales row. Net is rounded gross less the discount. Each posted sales row has a stable ID used for its invoice PDF. Confirm the payment state before returning goods. The invoice lists receipts and the remaining amount. It is an operational invoice without a configured tax regime.
+- **Record sale return** is for stock fit to resell. Select the original sale and enter return date, kg and reason. The server calculates cumulative pro-rata credits to the nearest paise and caps returns at the original kg. The credit reduces the open invoice first. When a refund is required, record the actual method and reference. No external payment is initiated. The dated credit increases stock and reduces net sales. Original and credit rows are locked. Do not attempt to edit an older linked receipt. Use the credit note PDF for reconciliation.
+- **Request approval** is optional for new expenses and preserves the existing direct posting workflow. A pending expense must be unpaid. Pending and rejected rows are excluded from financial totals and payments. Administrators review saved entries using Approve expense or Reject expense. Approval locks the expense. A corrected rejection returns to pending on save. Finalization requires resolving pending items first.
+- **Repeat monthly** makes a posted row a schedule. Open the corresponding day next month, or the last day for shorter months, and choose Prepare monthly expenses. Check and save the pending copies before approval. Old bill numbers, payment amounts and attachments are not carried forward. This does not post unattended charges.
 
 ## Import controls
 
@@ -17,9 +25,33 @@ The existing farm workspace, login, report history, audit, drafts, workbooks and
 - Match sales batch + room, flush and party to existing registers. Check date headings, amounts, stock and settlement details. Correct errors in a copy and reopen it. Confirm once. The server rejects duplicate transactions, an existing import ID and locked dates. All writes and the source attachment share one transaction. There is no one-click undo for a committed import.
 - Reconcile the posted count and totals with the source before further posting. Use the audit history and source attachment to investigate discrepancies.
 
+## Phase 2 · outstanding payments
+
+Choose Finance → Outstanding Payments. Switch between customer receivables and supplier payables. Set the cutoff date and choose a party or ageing bucket. The report includes older unsettled invoices. A payment with a later date does not reduce an earlier snapshot. An undated opening balance is shown separately from invoices and is not assigned an overdue age. Opening values are assumed to precede the selected cutoff because the original register has no opening date.
+
+- Known balances exclude unconfirmed amounts. Due today is separate from overdue. Age is measured in calendar days after the due date. Missing due dates are labelled separately.
+- Select a known open invoice for an on-screen reminder. No reminder is sent outside the app. The invoice PDF shows current settlement details, even from a historical view.
+- With today's cutoff, enter the actual receipt or payment amount, method and unique reference. The existing payment register posts the settlement against that invoice. This records an event only. It cannot transfer funds. Use the existing payment register to check history.
+- Export the filtered balances to Excel or preview PDF. Totals reflect the selected filters. The top summary covers the selected party across all ageing buckets.
+
+### Purchases and returns
+
+1. Choose Finance → Purchases. Enter one stock item per supplier document, its quantity and unit, optional batch, rate, discount and applicable tax as INR amounts. Use the supplier’s actual invoice number. A repeated number for the same supplier is rejected. The current form does not support multiple lines on one invoice.
+2. Use Paid now only for a payment that has occurred. Supply its payment method and unique reference. Attach the bill if available. Review the calculated total before posting. The app does not calculate tax rates or initiate payments.
+3. Posting creates an inventory-classified supplier bill, its linked stock receipt and an audit event in a single transaction. Do not repeat the purchase in Daily Expenses or Inventory Movements. It is excluded from operating expenses. Historic entries have not been converted.
+4. For a return, select the original purchase. Enter a distinct return number, date, quantity and reason. The server prorates the original discount and tax with cumulative rounding. Credit is applied to the invoice first. Only confirm a refund after it has been received, with its method and reference. Returns cannot exceed remaining units or verified stock. The related stock issue and bill cannot be edited independently.
+5. Use the date filter, Excel export and PDF preview to check purchase history. Operational postings feed the supplier ledger and inventory. Balanced general-ledger journal postings belong to Phase 3.
+
+### Receipts, payments and advances
+
+1. In Finance → Receipts choose a customer. In Finance → Payments choose a supplier. Record the date, total, method, account, reference and any notes. Apply amounts to one or several open invoices for that party, up to 200 per submission. Leave allocations blank for an advance or partially allocate to retain the difference.
+2. To allocate later, choose the same party and the original advance under Funds. Select a date at or after receipt and enter amounts against invoices. No second cash event is created. The advance is shown as a credit in Outstanding Payments until applied.
+3. The cash book and party ledger use the original settlement once. Payment Tracking lists its individual allocations. A later allocation changes the open invoices without creating income or expense. Linked postings are protected from direct edits. The application rejects duplicate references, excess settlement amounts, invalid invoice dates and allocations across parties.
+4. Select an existing row under Customers or Suppliers to view its identifier, active status, totals, ledger history and aged balances. Customer email, type and supplier category are optional. Confirm opening balances independently before relying on historical figures.
+
 ## Storage and release
 
-The existing farm settings record holds master choices and inactive lists. Supplemental expense fields use a private settings key per expense UUID, written in the same transaction. Encrypted application backup and restore include these keys. Protect both the archive and its independent key. A Git bundle only recovers code.
+The existing farm settings record holds master choices and inactive lists. Supplemental transaction and party fields use separate private settings keys per record UUID, written in the same transaction. Encrypted application backup and restore include these keys. Protect both the archive and its independent key. A Git bundle only recovers code.
 
 Run node tests/integration.mjs, node tests/hosting.mjs and node tests/migration.mjs. Run TypeScript and a clean production build in an isolated copy without environment files. On Windows with existing PostgreSQL binaries and Chrome use node tests/local-postgres-check.cjs --login --browser in that copy. It uses a disposable database and needs port 3000 free.
 
@@ -27,7 +59,8 @@ Before publishing, take and restore-test a separate private production backup, r
 
 ## Verification record
 
-- 38 automated tests passed. Coverage includes account restrictions, stale writes, import overwrite refusal, packing, date range, amount handling, report output, and encrypted backup with supplemental metadata.
+- The Phase 1 workflow suite passed 42 tests. All 49 tests passed with the Phase 2 changes. Coverage includes account restrictions, stale writes, import overwrite refusal, packing, date range, amount handling, report output, and encrypted backup with supplemental metadata.
+- Chrome verified a synthetic purchase, supplier payment, supplier history and the Receipts screen. Local PostgreSQL checks covered split payments, advances, linked returns and refunds, stock protection and overpayment rejection. Both read and write requests returned HTTP 401 after logout.
 - Production webpack build, TypeScript, offline hosting checks and initial migration comparison passed. There are 18 application tables plus Prisma migration history.
 - On disposable loopback PostgreSQL the migration, concurrent writes, independent cold restore, synthetic administrator session, settings and expense metadata reload, monthly Excel download, duplicate batch refusal and signed-out GET/POST denial passed.
 - A fresh local Chrome session verified 11 visible Sales fields, nine Expense fields, a decimal expense saved and reloaded, and horizontal grid scrolling at 390px. This is a smoke test. It does not establish full mobile usability.
@@ -35,4 +68,4 @@ Before publishing, take and restore-test a separate private production backup, r
 
 ## Remaining work
 
-Phase 1 still needs full workflow acceptance, including discount/return and invoice handling, recurring expense and approval flows, and full spreadsheet parity. Phases 2–7 are pending. The existing operational ledger and reports do not constitute double-entry statements. No valuation has been posted. Moving weighted average will require costed stock movements with unknown historical costs flagged. See ERP-AUDIT.md for the sequence and release gates.
+Verify each release against its local test record. Later phases include double-entry accounting, operations and management reporting. The existing operational ledger and reports do not constitute double-entry statements. No valuation has been posted. Moving weighted average will require costed stock movements with unknown historical costs flagged. See ERP-AUDIT.md for the sequence and release gates.

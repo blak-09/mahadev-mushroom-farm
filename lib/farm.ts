@@ -17,6 +17,9 @@ export const models: Row = {
   accounts: "accountTransaction",
 };
 export const names: Row = {
+  purchases: "Purchases",
+  receipts: "Receipts",
+  payouts: "Payments",
   rooms: "Room Management",
   batches: "Batch Management",
   flush: "Flush Management",
@@ -37,6 +40,8 @@ export const names: Row = {
   inventory: "Inventory Management",
   customer: "Customer Ledger",
   supplier: "Supplier Ledger",
+  receivables: "Customer Receivables",
+  payables: "Supplier Payables",
   cash: "Cash Book",
   bank: "Bank Book",
   upi: "UPI Register",
@@ -60,18 +65,22 @@ export const fields: Row = {
   rooms: "name capacity status notes",
   batches: "name room date item expected actual stage target status notes",
   flush: "batch stage date end status",
-  customers: "name address phone opening creditLimit terms notes",
-  suppliers: "name address phone opening terms notes",
+  customers:
+    "name address phone opening creditLimit terms notes email customerType",
+  suppliers: "name address phone opening terms notes supplierCategory",
   stock: "date item batch movement qty unit notes",
   harvest: "date batch stage item gross waste net time notes",
   sales:
-    "batch stage item party address packing boxes qty rate amount status initial method due",
+    "batch stage item party address packing boxes qty rate amount status initial method due discount reference notes sourceRow",
   expenses:
-    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due expenseType payer department subcategory employee account sourceRow",
+    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due expenseType payer department subcategory employee account sourceRow repeat approval",
   payments: "date invoice reference amount method notes",
   accounts: "date movement method destination amount notes",
 };
 export const label: Row = {
+  discount: "Discount (Rs)",
+  repeat: "Repeat",
+  approval: "Review",
   expenseType: "Expense Type",
   payer: "Payer Name",
   department: "Department",
@@ -93,6 +102,9 @@ export const label: Row = {
   target: "Target (kg)",
   batch: "Batch & Room",
   address: "Address",
+  email: "Email",
+  customerType: "Customer type",
+  supplierCategory: "Supplier category",
   phone: "Phone",
   opening: "Opening Balance",
   creditLimit: "Credit Limit",
@@ -287,6 +299,7 @@ export function clean(k: string, input: Row) {
         "rate",
         "opening",
         "creditLimit",
+        "discount",
         "initial",
         "amount",
       ].includes(f)
@@ -318,9 +331,15 @@ export function clean(k: string, input: Row) {
     suppliers: "name",
   };
   for (const f of required[k].split(" ")) check(r[f], label[f] + " required");
+  if (r.email)
+    check(z.string().email().safeParse(r.email).success, "Invalid email");
   if (r.qty) check(+r.qty > 0, "Quantity must be positive");
   if (k === "sales" || k === "expenses") {
     r.amount = dec(r.qty).times(r.rate).toFixed(2);
+    if (k === "sales" && r.discount) {
+      check(dec(r.discount).lte(r.amount), "Discount exceeds gross sale");
+      r.amount = dec(r.amount).minus(r.discount).toFixed(2);
+    }
     r.status ||= "Unknown";
     if (r.status === "Paid") r.initial = r.amount;
     check(dec(r.initial).lte(r.amount), "Payment exceeds invoice");
@@ -350,6 +369,13 @@ export function enrich(d: Data, end = "9999-12-31") {
     out[k] = d[k]
       .filter((r) => !r.date || r.date <= end)
       .map((r) => ({ ...r }));
+  out.expenses = out.expenses.filter(
+    (r) => !["Pending", "Rejected"].includes(r.approval),
+  );
+  const credits = Map.groupBy(
+    [...out.sales, ...out.expenses].filter((r) => r.returnOf),
+    (r) => r.returnOf,
+  );
   const batches = new Map(out.batches.map((r) => [r.name, r])),
     invoices = new Map([...out.sales, ...out.expenses].map((r) => [r.id, r]));
   const receipts = Map.groupBy(out.payments, (p) => p.invoice),
@@ -365,6 +391,18 @@ export function enrich(d: Data, end = "9999-12-31") {
           .toString();
         r.pending =
           r.status === "Unknown" && !+r.paid ? NA : net(r.amount, r.paid);
+        if (r.returnOf) {
+          r.pending = "0";
+          r.state = "Returned";
+          continue;
+        }
+        const reductions = credits.get(r.id) || [];
+        if (reductions.length) {
+          r.credited = dec(sum(reductions, "initial"))
+            .minus(sum(reductions, "amount"))
+            .toString();
+          r.pending = net(r.pending, r.credited);
+        }
         r.state =
           r.pending === NA
             ? "Unknown"
@@ -382,6 +420,13 @@ export function enrich(d: Data, end = "9999-12-31") {
     r.party = inv?.party || inv?.vendor || "";
     r.direction = inv?.party ? "In" : "Out";
   }
+  const linked = Map.groupBy(
+    out.payments.filter((p) => p.settlementId),
+    (p) => p.settlementId,
+  );
+  for (const a of out.accounts)
+    if (a.side)
+      a.available = net(a.amount, sum(linked.get(a.id) || [], "amount"));
   return out;
 }
 export function inventory(d: Data) {
@@ -419,7 +464,12 @@ export function inventory(d: Data) {
 export function validate(d: Data) {
   const full = enrich(d);
   const byBatch = new Map(d.batches.map((r) => [r.name, r])),
-    byInvoice = new Map([...d.sales, ...d.expenses].map((r) => [r.id, r.date]));
+    byInvoice = new Map(
+      [
+        ...full.sales.filter((r) => !r.returnOf),
+        ...full.expenses.filter((r) => !r.returnOf),
+      ].map((r) => [r.id, r.date]),
+    );
   for (const r of [
     ...full.harvest,
     ...full.sales,
@@ -439,9 +489,28 @@ export function validate(d: Data) {
     );
   for (const r of [...full.sales, ...full.expenses])
     check(!(Number(r.pending) < 0), "Total payments exceed invoice");
+  const headers = new Map(
+    full.accounts.filter((a) => a.side).map((a) => [a.id, a]),
+  );
+  for (const a of headers.values())
+    check(dec(a.available).gte(0), "Advance over-allocated");
+  for (const p of full.payments)
+    if (p.settlementId) {
+      const header = headers.get(p.settlementId);
+      check(
+        header &&
+          header.side === p.direction &&
+          header.counterparty === p.party &&
+          p.date >= header.date,
+        "Allocation mismatch",
+      );
+    }
   const events = [
     ...full.harvest.map((r) => ({ ...r, delta: r.net })),
-    ...full.sales.map((r) => ({ ...r, delta: "-" + r.qty })),
+    ...full.sales.map((r) => ({
+      ...r,
+      delta: dec(r.qty).negated().toString(),
+    })),
     ...full.stock.map((r) => ({
       ...r,
       delta:
@@ -494,10 +563,17 @@ export function register(d: Data) {
         credit: incoming ? "0" : amount,
       });
   }
-  for (const r of d.sales) add(r, r.initial, true, r.party);
-  for (const r of d.expenses) add(r, r.initial, false, r.vendor);
-  for (const r of d.payments) add(r, r.amount, r.direction === "In", r.party);
+  for (const r of d.sales)
+    add(r, dec(r.initial).abs().toString(), !r.returnOf, r.party);
+  for (const r of d.expenses)
+    add(r, dec(r.initial).abs().toString(), !!r.returnOf, r.vendor);
+  for (const r of d.payments)
+    if (!r.settlementId) add(r, r.amount, r.direction === "In", r.party);
   for (const r of d.accounts) {
+    if (r.side) {
+      add(r, r.amount, r.side === "In", r.counterparty);
+      continue;
+    }
     add(
       r,
       r.amount,

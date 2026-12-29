@@ -195,6 +195,7 @@ test("encrypted archive round-trip, tamper rejection and restore against synthet
   );
   data.settings = [
     { id: "farm", value: { company: "SYNTHETIC ONLY" } },
+      ...["payment","account","supplier","customer","sale"].map(k=>({id:k+"-detail:"+crypto.randomUUID(),value:{notes:"Fixture"}})),
     {
       id: "expense-detail:" + crypto.randomUUID(),
       value: { payer: "Synthetic payer" },
@@ -283,7 +284,7 @@ test("cursor reads reassemble over 4 MB of synthetic sales with no missing or re
   let rev = 4;
   const db: any = {
     $transaction: async (fn: any) => fn(db),
-    settings: { findUnique: async () => null },
+    settings: { findUnique: async () => null, findMany: async () => [] },
     workbook: { findMany: async () => [] },
     report: { findMany: async () => [] },
     auditLog: { findFirst: async () => ({ id: rev }) },

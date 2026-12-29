@@ -1,5 +1,14 @@
 import type { Row } from "./farm";
 export const detailFields = [
+  "purchase",
+  "tax",
+  "discount",
+  "returnOf",
+  "reference",
+  "approval",
+  "reviewer",
+  "repeat",
+  "repeatOf",
   "expenseType",
   "payer",
   "department",
@@ -8,23 +17,35 @@ export const detailFields = [
   "account",
   "sourceRow",
 ];
-export const detailsId = (id: string) => "expense-detail:" + id;
-export async function withDetails(t: any, rows: Row[]) {
+const metadata: Record<string, string[]> = {
+  expenses: detailFields,
+  sales: ["returnOf", "discount", "notes", "reference", "sourceRow"],
+  payments: ["settlementId"],
+  accounts: ["side", "counterparty", "account", "reference"],
+  customers: ["email", "customerType"],
+  suppliers: ["supplierCategory"],
+};
+export const detailRegisters = Object.keys(metadata);
+const keys = (k: string) => metadata[k];
+export const detailsId = (id: string, k = "expenses") =>
+  k.slice(0, -1) + "-detail:" + id;
+export async function withDetails(t: any, rows: Row[], k = "expenses") {
   if (!rows.length) return rows;
   const data = await t.settings.findMany({
-    where: { id: { in: rows.map((r) => detailsId(r.id)) } },
+    where: { id: { in: rows.map((r) => detailsId(r.id, k)) } },
   });
   const byId = new Map<string, Row>(data.map((x: any) => [x.id, x.value]));
   for (const row of rows) {
-    const extra = byId.get(detailsId(row.id));
-    if (extra) for (const k of detailFields) row[k] = extra[k] || "";
+    const extra = byId.get(detailsId(row.id, k));
+    if (extra) for (const key of keys(k)) row[key] = extra[key] || "";
   }
   return rows;
 }
-export async function saveDetails(t: any, data: Row) {
-  const id = detailsId(data.id);
-  const value: Row = {};
-  for (const k of detailFields) {
+export async function saveDetails(t: any, data: Row, k = "expenses") {
+  const id = detailsId(data.id, k);
+  const value: Row = {},
+    keysForRow = keys(k);
+  for (const k of keysForRow) {
     if (data[k]) value[k] = data[k];
     delete data[k];
   }

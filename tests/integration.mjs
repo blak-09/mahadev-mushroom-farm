@@ -20,6 +20,9 @@ const result = spawnSync(
     "tests/engineering.test.ts",
     "tests/farm.test.ts",
     "tests/erp.test.ts",
+    "tests/workflows.test.ts",
+    "tests/outstanding.test.ts",
+    "tests/transactions.test.ts",
   ],
   { stdio: "inherit", env, windowsHide: true },
 );

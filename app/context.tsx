@@ -3,6 +3,7 @@ import { Row, Data } from "../lib/farm";
 export const Context = createContext<any>(null);
 export function useFarm() {
   return useContext(Context) as {
+    sheetDirty: { current: boolean };
     state: any;
     d: Data;
     raw: Data;

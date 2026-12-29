@@ -1,4 +1,4 @@
-import { withDetails } from "./details";
+import { detailRegisters, withDetails } from "./details";
 import type { Actor } from "./security";
 import { Denied } from "./security";
 import { models, Row } from "./farm";
@@ -66,12 +66,11 @@ export async function page(
   const rows = await t[model].findMany({ ...options, take: count + 1 });
   const page = rows.slice(0, count);
   return {
-    rows:
-      k === "expenses"
-        ? await withDetails(t, normalizeRows(k, page))
-        : isRegister
-          ? normalizeRows(k, page)
-          : page,
+    rows: detailRegisters.includes(k)
+      ? await withDetails(t, normalizeRows(k, page), k)
+      : isRegister
+        ? normalizeRows(k, page)
+        : page,
     next: rows.length > count ? page.at(-1).id : null,
   };
 }

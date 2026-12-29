@@ -1,8 +1,14 @@
 import { validSupabaseTarget } from "./supabase";
 import { farmNeonTarget } from "./neon";
 export function netlifyHost(env: NodeJS.ProcessEnv = process.env) {
-  return !!env.NETLIFY || !!env.NETLIFY_DEV || !!env.NETLIFY_PREVIEW_SERVER ||
-    ["netlify-production", "blocked"].includes(process.env.FARM_BUILD_TARGET ?? "");
+  return (
+    !!env.NETLIFY ||
+    !!env.NETLIFY_DEV ||
+    !!env.NETLIFY_PREVIEW_SERVER ||
+    ["netlify-production", "blocked"].includes(
+      process.env.FARM_BUILD_TARGET ?? "",
+    )
+  );
 }
 export type Actor = {
   id: string;
@@ -19,7 +25,11 @@ export class Denied extends Error {
   }
 }
 export function origin(env: NodeJS.ProcessEnv = process.env) {
-  const hosted = netlifyHost(env) || !!env.VERCEL || !!env.VERCEL_ENV || env.FARM_LOCAL !== "1";
+  const hosted =
+    netlifyHost(env) ||
+    !!env.VERCEL ||
+    !!env.VERCEL_ENV ||
+    env.FARM_LOCAL !== "1";
   const value = env.AUTH_URL || (!hosted ? "http://127.0.0.1:3000" : "");
   try {
     const url = new URL(value);
@@ -49,18 +59,32 @@ export function configured(env: NodeJS.ProcessEnv = process.env) {
     const db = new URL(env.DATABASE_URL);
     if (!validSupabaseTarget(db)) return false;
     if (netlifyHost(env)) {
-      return process.env.FARM_BUILD_TARGET === "netlify-production" &&
-        env.NODE_ENV === "production" && (!env.CONTEXT || env.CONTEXT === "production") &&
-        !env.VERCEL && !env.VERCEL_ENV && !env.NETLIFY_DEV && !env.NETLIFY_PREVIEW_SERVER &&
-        !env.FARM_LOCAL && !env.FARM_LOCAL_SHELL && !env.FARM_ALLOW_ISOLATED_PREVIEW &&
-        farmNeonTarget(db);
+      return (
+        process.env.FARM_BUILD_TARGET === "netlify-production" &&
+        env.NODE_ENV === "production" &&
+        (!env.CONTEXT || env.CONTEXT === "production") &&
+        !env.VERCEL &&
+        !env.VERCEL_ENV &&
+        !env.NETLIFY_DEV &&
+        !env.NETLIFY_PREVIEW_SERVER &&
+        !env.FARM_LOCAL &&
+        !env.FARM_LOCAL_SHELL &&
+        !env.FARM_ALLOW_ISOLATED_PREVIEW &&
+        farmNeonTarget(db)
+      );
     }
-    if (/\.neon\.tech\.?$/i.test(db.hostname) && !farmNeonTarget(db)) return false;
+    if (/\.neon\.tech\.?$/i.test(db.hostname) && !farmNeonTarget(db))
+      return false;
     // Owner credentials belong only in the offline database tools.
     if (/\.(supabase\.co|supabase\.com)\.?$/i.test(db.hostname)) {
       const user = decodeURIComponent(db.username);
-      const pooled = db.hostname.replace(/\.$/, "").endsWith(".pooler.supabase.com");
-      if (!db.password || (pooled ? !/^farm_app\.[a-z0-9]+$/.test(user) : user !== "farm_app"))
+      const pooled = db.hostname
+        .replace(/\.$/, "")
+        .endsWith(".pooler.supabase.com");
+      if (
+        !db.password ||
+        (pooled ? !/^farm_app\.[a-z0-9]+$/.test(user) : user !== "farm_app")
+      )
         return false;
     }
     if (!["postgresql:", "postgres:"].includes(db.protocol) || !db.hostname)
@@ -111,6 +135,8 @@ export function authorize(u: Actor | null, action: string) {
   if (!u) throw new Denied(401, "Sign in");
   const reader = ["overview", "pdf", "excel"];
   const staff = [
+    "purchase",
+    "settle",
     "draft",
     "attachment",
     "book",

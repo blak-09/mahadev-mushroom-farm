@@ -156,6 +156,86 @@ test("viewer cannot use monthly export to get other expense records", async () =
   );
   assert.deepEqual(writes, []);
 });
+test("master retirement, duplicate names, approval and invoice boundaries hold on the API", async () => {
+  const { send, fake, writes } = fixture(staff);
+  const expense = {
+    id: crypto.randomUUID(),
+    date: "2027-03-01",
+    category: "Example",
+    qty: "1",
+    rate: "10",
+    approval: "Pending",
+    treatment: "Operating",
+    vendor: "Sample",
+  };
+  fake.settings.findUnique = async () => ({
+    value: { retired_vendor: '["Sample"]' },
+  });
+  const save = (k: string, r: any, decision?: string) =>
+    send("", { action: "save", k, revision: 0, rows: [r], decision });
+  assert.match(await (await save("expenses", expense)).text(), /Inactive/);
+  fake.expenseTransaction.findMany = async () => [expense];
+  assert.match(
+    await (await save("expenses", expense, "Approved")).text(),
+    /Administrator/,
+  );
+  fake.customer.findMany = async () => [
+    { id: crypto.randomUUID(), name: "Example Buyer" },
+  ];
+  assert.match(
+    await (
+      await save("customers", {
+        id: crypto.randomUUID(),
+        name: "example   buyer",
+      })
+    ).text(),
+    /Duplicate master/,
+  );
+  const blocked = await fixture(viewer).send("", {
+    action: "pdf",
+    k: "sales",
+    id: "approved",
+    invoice: expense.id,
+  });
+  assert.equal(blocked.status, 400);
+  assert.deepEqual(writes, []);
+});
+test("only authorized staff post purchases or settlements; finalized days reject the whole purchase", async () => {
+  for (const action of ["purchase", "settle"]) {
+    for (const who of [null, viewer]) {
+      const { send, writes } = fixture(who);
+      assert.equal(
+        (await send("", { action, revision: 0 })).status,
+        who ? 403 : 401,
+      );
+      assert.deepEqual(writes, []);
+    }
+  }
+  const { send, fake, writes } = fixture(staff);
+  fake.supplier.findMany = async () => [{ id: "s", name: "Test" }];
+  fake.report.findFirst = async () => ({ lockKey: "expenses:2027-01-02" });
+  const entry = {
+    id: crypto.randomUUID(),
+    date: "2027-01-02",
+    vendor: "Test",
+    bill: "1",
+    description: "Test material",
+    unit: "bag",
+    qty: "1",
+    rate: "5",
+  };
+  const body = { action: "purchase", revision: 0, entry };
+  assert.match(await (await send("", body)).text(), /finalized/);
+  assert.deepEqual(writes, []);
+  fake.report.findFirst = async () => null;
+  assert.equal((await send("", body)).status, 200);
+  assert.deepEqual(writes, [
+    "draft",
+    "expenseTransaction",
+    "inventoryTransaction",
+    "purchase",
+  ]);
+});
 test("missing configuration and anonymous access fail closed", async () => {
   assert.equal(configured({} as any), false);
   assert.equal(origin({ VERCEL: "1" } as any), null);
@@ -361,12 +441,14 @@ test("backup table allowlist, key absence and denied restore leave data intact",
   assert.throws(() => validateTables({}));
   const { send, writes } = fixture(admin);
   assert.equal((await send("?backup")).status, 503);
-  const restore = () => send("", { action: "restore", revision: 0, backup: {} });
+  const restore = () =>
+    send("", { action: "restore", revision: 0, backup: {} });
   const previous = process.env.DATABASE_URL;
   try {
     delete process.env.DATABASE_URL;
     assert.equal((await restore()).status, 403);
-    process.env.DATABASE_URL = "postgresql://example.pooler.supabase.com/postgres";
+    process.env.DATABASE_URL =
+      "postgresql://example.pooler.supabase.com/postgres";
     assert.equal((await restore()).status, 403);
     process.env.DATABASE_URL = "postgresql://127.0.0.1/test";
     assert.equal((await restore()).status, 503);

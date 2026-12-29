@@ -1,7 +1,7 @@
 import ExcelJS from "exceljs";
 import PDF from "pdfkit";
 import { Table } from "./reports";
-import { Row, fmt, known, check } from "./farm";
+import { dec, Row, fmt, known, check } from "./farm";
 function color(t: Table, c: Row, i: number, j: number) {
   if (!i) return t.key === "csr" ? "#bbdefb" : c.heading;
   if (i === 1) return t.key === "csr" ? "#f9d9bd" : c.header;
@@ -156,7 +156,7 @@ export function excelTable(
       const numeric =
         i > 1 &&
         known(val) &&
-        /Qty|Rate|Amount|Wt\.|Wastage|Amt\.|Total|Received|Paid|Pending|Quantity|Boxes|Balance|Debit|Credit|kg|Rs/.test(
+        /Qty|Rate|Amount|Wt\.|Wastage|Amt\.|Total|Received|Paid|Pending|Quantity|Boxes|Balance|Debit|Credit|Advance|Discount|Tax|kg|Rs/.test(
           t.cols[j],
         );
       cell.value = numeric ? +val : val;
@@ -165,7 +165,15 @@ export function excelTable(
         t.key === "sales" &&
         i > 1 &&
         i <= t.rows.length + 1 &&
-        t.cols[j] === "Amount (Rs)"
+        t.cols[j] === "Amount (Rs)" &&
+        t.cols[j - 2] === "Qty. (Kg)" &&
+        t.cols[j - 1] === "Rate (Rs)" &&
+        known(a[j - 2]) &&
+        known(a[j - 1]) &&
+        dec(a[j - 2])
+          .mul(a[j - 1])
+          .toDecimalPlaces(2)
+          .eq(val)
       )
         cell.value = {
           formula:

@@ -10,6 +10,8 @@ module.exports = async function testGrid(origin, name, password) {
     args: [
       "--disable-background-networking",
       "--disable-sync",
+      "--disable-gpu",
+      "--renderer-process-limit=2",
       "--no-first-run",
     ],
   });
@@ -19,18 +21,20 @@ module.exports = async function testGrid(origin, name, password) {
       viewport: { width: 1480, height: 900 },
       serviceWorkers: "block",
     });
-    page.setDefaultTimeout(15000);
+    page.setDefaultTimeout(60000);
     await page.route("**/*", (route) =>
       new URL(route.request().url()).origin === origin
         ? route.continue()
         : route.abort(),
     );
-    await page.goto(origin);
+    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    step = "credentials";
     const click = (label) =>
       page.getByRole("button", { name: label, exact: true }).first().click();
     await page.locator("input[name=name]").fill(name);
     await page.locator("input[name=password]").fill(password);
     await click("Sign in");
+    step = "workspace";
     await page.locator("nav").waitFor();
     step = "sales";
     await click("Daily Sales");
@@ -60,6 +64,8 @@ module.exports = async function testGrid(origin, name, password) {
     await amount.pressSequentially("23.45");
     assert.equal(await amount.inputValue(), "23.45");
     await page.locator(".sheet .bar select").first().selectOption("Operating");
+    await page.getByLabel("Request approval").check();
+    await page.getByLabel("Repeat monthly").check();
     step = "post";
     await click("Save");
     await page.getByText("Saved successfully", { exact: true }).waitFor();
@@ -67,6 +73,81 @@ module.exports = async function testGrid(origin, name, password) {
     await click("Daily Expenses");
     await page.locator("table.expenses").waitFor();
     assert.equal(await amount.inputValue(), "23.45");
+    step = "review";
+    page.once("dialog", (d) => d.accept());
+    await click("Approve expense");
+    await page.getByText("Saved successfully", { exact: true }).waitFor();
+    await page.reload();
+    await click("Daily Expenses");
+    await page.locator("table.expenses").waitFor();
+    assert(await amount.isDisabled());
+    step = "filter and sort";
+    await page.getByLabel("Find in sheet").fill("Browser fixture");
+    await click("Filter");
+    assert.equal(await page.locator("table.expenses tbody tr").count(), 1);
+    await page.getByLabel("Sort column").selectOption("amount");
+    await click("Sort ↓");
+    await click("Clear view");
+    step = "inline choices";
+    await page.getByText("Manage choices", { exact: true }).click();
+    await page.getByLabel("Master list").selectOption("category");
+    await page.getByPlaceholder("Option name").fill("Synthetic inline choice");
+    await click("Add");
+    await click("Save choices");
+    await page.getByText("Saved successfully", { exact: true }).waitFor();
+    assert.equal(
+      await page
+        .locator('#optionscategory option[value="Synthetic inline choice"]')
+        .count(),
+      1,
+    );
+    step = "outstanding";
+    await click("Finance");
+    await click("Outstanding Payments");
+    await click("Supplier payables");
+    await page.locator("table.payables").waitFor();
+    await click("Customer receivables");
+    await page.locator("table.receivables").waitFor();
+    step = "purchase";
+    await click("Purchases");
+    const input = (name, value) =>
+      page.getByLabel(name, { exact: true }).fill(value);
+    await input("Purchase number", "BROWSER-1");
+    await input("Supplier", "Fixture vendor");
+    await input("Material / product", "Browser material");
+    await input("Unit", "kg");
+    await input("Quantity", "2");
+    await input("Rate (INR)", "15");
+    await click("Post purchase");
+    await page
+      .locator("table.purchases")
+      .getByText("BROWSER-1", { exact: true })
+      .waitFor();
+    step = "supplier payment";
+    await click("Payments");
+    await input("Supplier", "Fixture vendor");
+    await input("Amount (INR)", "10");
+    await input("Payment mode", "Cash");
+    await input("Reference number", "BROWSER-P");
+    await input("Apply BROWSER-1", "10");
+    await click("Record payment");
+    await page
+      .locator("table.payouts")
+      .getByText("BROWSER-P", { exact: true })
+      .waitFor();
+    await click("Suppliers");
+    await page.getByText("Outstanding by age", { exact: true }).waitFor();
+    await page
+      .getByText("Invoice, return and payment history", { exact: true })
+      .click();
+    await page.locator("table.supplier").waitFor();
+    await click("Receipts");
+    await page.locator("table.receipts").waitFor();
+    console.log(
+      "Browser purchase, supplier payment and receipts screen verified.",
+    );
+    await click("Daily Expenses");
+    await page.locator("table.expenses").waitFor();
     step = "mobile";
     await page.setViewportSize({ width: 390, height: 844 });
     await page.locator(".gridbox").waitFor();

@@ -1,5 +1,17 @@
 import { Row, check, known } from "./farm";
+export const linked: Row = {
+  customers: "party",
+  suppliers: "vendor",
+  rooms: "room",
+  batches: "batch",
+};
+export const isRetired = (c: Row, key: string, value: string) =>
+  (JSON.parse(c["retired_" + key] || "[]") as string[]).some(
+    (v) => norm(v) === norm(value),
+  );
 export const masters: Row = {
+  customerType: "Customer types",
+  supplierCategory: "Supplier categories",
   item: "Products",
   productCategory: "Product categories",
   category: "Expense categories",
@@ -30,6 +42,13 @@ export function available(c: Row, key: string, recent: string[] = []) {
   return [...map.values()];
 }
 export function checkMasters(c: Row) {
+  for (const key of Object.values(linked)) {
+    const list = JSON.parse(c["retired_" + key] || "[]");
+    check(
+      Array.isArray(list) && list.every((v) => typeof v === "string"),
+      "Invalid inactive list",
+    );
+  }
   for (const k of Object.keys(masters)) {
     const names = values(c[k]),
       disabled = values(c["inactive_" + k]);
@@ -64,6 +83,9 @@ export function checkMasters(c: Row) {
   );
 }
 export function checkActive(c: Row, r: Row, old?: Row) {
+  for (const key of Object.values(linked))
+    if (r[key] && old?.[key] !== r[key])
+      check(!isRetired(c, key, r[key]), "Inactive " + key);
   for (const k of [...Object.keys(masters), "destination"]) {
     if (!r[k] || old?.[k] === r[k]) continue;
     const key = k === "destination" ? "method" : k;
@@ -78,6 +100,7 @@ export function rateFor(c: Row, sales: Row[], r: Row) {
   const previous = sales
     .filter(
       (x) =>
+        !x.returnOf &&
         x.id !== r.id &&
         x.party === r.party &&
         x.item === r.item &&

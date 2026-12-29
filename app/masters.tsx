@@ -2,7 +2,15 @@ import { useState } from "react";
 import { Row } from "../lib/farm";
 import { masters, norm, values } from "../lib/masters";
 import { useFarm } from "./context";
-export function Masters({ c, set }: { c: Row; set: (c: Row) => void }) {
+export function Masters({
+  c,
+  set,
+  inline,
+}: {
+  inline?: boolean;
+  c: Row;
+  set: (c: Row) => void;
+}) {
   const { go, notify } = useFarm();
   const [key, select] = useState("item"),
     [term, search] = useState(""),
@@ -34,13 +42,15 @@ export function Masters({ c, set }: { c: Row; set: (c: Row) => void }) {
   return (
     <section className="master-editor">
       <h3>Master data</h3>
-      <div className="actions">
-        {["customers", "suppliers", "batches", "rooms"].map((k) => (
-          <button key={k} onClick={() => go(k)}>
-            Manage {k}
-          </button>
-        ))}
-      </div>
+      {!inline && (
+        <div className="actions">
+          {["customers", "suppliers", "batches", "rooms"].map((k) => (
+            <button key={k} onClick={() => go(k)}>
+              Manage {k}
+            </button>
+          ))}
+        </div>
+      )}
       <p>
         Save changes below before switching pages. Renaming retires the old
         choice and keeps existing entries intact.
