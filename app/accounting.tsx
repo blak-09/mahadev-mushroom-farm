@@ -1,3 +1,4 @@
+import { valuation } from "../lib/stock-cost";
 import { useState, useEffect } from "react";
 import {
   Books,
@@ -9,7 +10,7 @@ import {
   Account,
   Line,
 } from "../lib/accounting";
-import { dec, today, fmt, money } from "../lib/farm";
+import { known, dec, today, fmt, money } from "../lib/farm";
 import { useFarm } from "./context";
 import { Filters } from "./workspace";
 
@@ -107,6 +108,7 @@ function BooksPanel({ b }: { b: Books }) {
       </p>
     );
   }
+  const incomplete = valuation(raw).rows.filter((r) => !known(r.cost)).length;
   const names = new Map(b.chart.map((a) => [a.code, a.code + " · " + a.name]));
   const reversed = new Set(b.journals.map((j) => j.reverses));
   const sums = balances(b, f.from, f.to);
@@ -130,6 +132,12 @@ function BooksPanel({ b }: { b: Books }) {
   }
   return (
     <section className="panel">
+      {!!incomplete && (
+        <p role="alert">
+          {incomplete} stock movements have unknown costs. Check Stock Ledger
+          before using inventory or cost of sales totals.
+        </p>
+      )}
       {pending.length > 0 && (
         <details>
           <summary role="alert">

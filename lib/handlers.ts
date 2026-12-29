@@ -1,3 +1,4 @@
+import { countAdjustment } from "./operations";
 import { financial } from "./accounting";
 import { bookPage, postChanges, accountingAction } from "./journal-store";
 import { purchase, settlement } from "./transactions";
@@ -289,6 +290,9 @@ export function farmHandlers(
                   ? {
                       where: {
                         OR: [
+                          { id: { startsWith: "stock-detail:" } },
+                          { id: { startsWith: "harvest-detail:" } },
+                          { id: { startsWith: "batch-detail:" } },
                           { id: { startsWith: "customer-detail:" } },
                           { id: { startsWith: "supplier-detail:" } },
                           { id: { startsWith: "payment-detail:" } },
@@ -369,6 +373,7 @@ export function farmHandlers(
         "excel",
         "draft",
         "purchase",
+        "countStock",
         "chart",
         "journal",
         "reverse",
@@ -528,7 +533,26 @@ export function farmHandlers(
             after: any = null,
             target = String(k || id || action),
             result: any = {};
-          if (["chart", "journal", "reverse", "reconcile"].includes(action)) {
+          if (action === "countStock") {
+            const d = await read(t);
+            const row = countAdjustment(
+              d,
+              z.record(z.string(), z.string()).parse(b.entry),
+              u.name,
+            );
+            check(
+              !d.stock.some((r) => r.id === row.id),
+              "Count already posted",
+            );
+            d.stock.push(row);
+            validate(d);
+            await upsert(t, "stock", row, d);
+            await postChanges(t, d, u.name, new Set(["stock:" + row.id]));
+            after = row;
+            target = "Physical count · " + row.id;
+          } else if (
+            ["chart", "journal", "reverse", "reconcile"].includes(action)
+          ) {
             after = await accountingAction(
               t,
               b,
@@ -602,7 +626,8 @@ export function farmHandlers(
               seen.add(input.id);
               const old = byId.get(input.id);
               check(
-                !old?.purchase &&
+                !old?.counted &&
+                  !old?.purchase &&
                   !old?.settlementId &&
                   !old?.side &&
                   !(
@@ -660,6 +685,8 @@ export function farmHandlers(
                   : k === "sales" && input.returnOf
                     ? returnRow(d, input)
                     : clean(k, input);
+              if (r && k === "stock" && r.movement.startsWith("Adjustment"))
+                r.reviewer = u.name;
               if (r && k === "expenses") {
                 r.repeatOf = input.repeatOf || "";
                 r = reviewExpense(d, r, old, admin, b.decision, u.name);
@@ -749,7 +776,7 @@ export function farmHandlers(
                   if (!["Number", "Nil"].includes(r[f + "State"])) r[f] = "";
               await upsert(t, k, r, d);
             }
-            if (financial.includes(k))
+            if (financial.includes(k) || k === "stock" || k === "harvest")
               await postChanges(
                 t,
                 d,

@@ -1,6 +1,7 @@
 import type { Row } from "./farm";
 export const detailFields = [
   "purchase",
+  "costType",
   "tax",
   "taxRate",
   "purchaseId",
@@ -21,6 +22,18 @@ export const detailFields = [
 ];
 const metadata: Record<string, string[]> = {
   expenses: detailFields,
+  batches: ["bags"],
+  stock: [
+    "stockGroup",
+    "unitCost",
+    "expiry",
+    "useBatch",
+    "reason",
+    "department",
+    "counted",
+    "reviewer",
+  ],
+  harvest: ["grade", "quality", "unitCost", "expiry", "reason", "department"],
   sales: ["returnOf", "discount", "notes", "reference", "sourceRow"],
   payments: ["settlementId"],
   accounts: ["side", "counterparty", "account", "reference"],
@@ -30,7 +43,13 @@ const metadata: Record<string, string[]> = {
 export const detailRegisters = Object.keys(metadata);
 const keys = (k: string) => metadata[k];
 export const detailsId = (id: string, k = "expenses") =>
-  k.slice(0, -1) + "-detail:" + id;
+  (k === "batches"
+    ? "batch"
+    : k === "harvest" || k === "stock"
+      ? k
+      : k.slice(0, -1)) +
+  "-detail:" +
+  id;
 export async function withDetails(t: any, rows: Row[], k = "expenses") {
   if (!rows.length) return rows;
   const data = await t.settings.findMany({

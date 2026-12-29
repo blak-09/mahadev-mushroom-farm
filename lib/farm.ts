@@ -1,3 +1,4 @@
+import { stockCheck, valuation } from "./stock-cost";
 import Decimal from "decimal.js";
 import { z } from "zod";
 Decimal.set({ precision: 40 });
@@ -38,6 +39,10 @@ export const names: Row = {
   csr: "Cumulative Sales Report",
   wastage: "Wastage Management",
   inventory: "Inventory Management",
+  stockLedger: "Stock Ledger",
+  batchCosts: "Batch Costs & Yield",
+  wasteMonth: "Monthly Wastage",
+  wasteBatch: "Batch Wastage",
   customer: "Customer Ledger",
   supplier: "Supplier Ledger",
   receivables: "Customer Receivables",
@@ -63,21 +68,32 @@ export const books: Record<string, string[]> = {
 };
 export const fields: Row = {
   rooms: "name capacity status notes",
-  batches: "name room date item expected actual stage target status notes",
+  batches: "name room date item expected actual stage target status notes bags",
   flush: "batch stage date end status",
   customers:
     "name address phone opening creditLimit terms notes email customerType",
   suppliers: "name address phone opening terms notes supplierCategory",
-  stock: "date item batch movement qty unit notes",
-  harvest: "date batch stage item gross waste net time notes",
+  stock:
+    "date item batch movement qty unit notes stockGroup unitCost expiry useBatch reason department",
+  harvest:
+    "date batch stage item gross waste net time notes grade quality unitCost expiry reason department",
   sales:
     "batch stage item party address packing boxes qty rate amount status initial method due discount reference notes sourceRow",
   expenses:
-    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due expenseType payer department subcategory employee account sourceRow repeat approval",
+    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due expenseType payer department subcategory employee account sourceRow repeat approval costType",
   payments: "date invoice reference amount method notes",
   accounts: "date movement method destination amount notes",
 };
 export const label: Row = {
+  bags: "Bags",
+  stockGroup: "Stock category",
+  unitCost: "Unit cost (INR)",
+  expiry: "Expiry",
+  useBatch: "Consumed by batch",
+  grade: "Classification",
+  quality: "Quality",
+  reason: "Loss reason",
+  costType: "Production allocation",
   discount: "Discount (Rs)",
   repeat: "Repeat",
   approval: "Review",
@@ -207,7 +223,14 @@ export const group = (a: Row[], k: string) =>
     string,
     Row[],
   ][];
-export const dateFields = ["date", "expected", "actual", "due", "end"];
+export const dateFields = [
+  "date",
+  "expiry",
+  "expected",
+  "actual",
+  "due",
+  "end",
+];
 export const statuses = [
   "Unknown",
   "Unpaid",
@@ -227,7 +250,15 @@ export const choices = (k: string) =>
             "Maintenance",
           ]
         : k === "batches" || k === "flush"
-          ? ["Planned", "Active", "Harvesting", "Completed", "Cancelled"]
+          ? [
+              "Planned",
+              "In Progress",
+              "Ready for Harvest",
+              "Active",
+              "Harvesting",
+              "Completed",
+              "Cancelled",
+            ]
           : statuses,
     movement:
       k === "stock"
@@ -247,6 +278,8 @@ export const choices = (k: string) =>
             "Adjustment +",
             "Adjustment -",
           ],
+    stockGroup: ["Raw Materials", "Packaging Materials", "Finished Goods"],
+    costType: ["Labour", "Electricity", "Other production"],
     treatment: [
       "Operating",
       "Inventory",
@@ -299,6 +332,8 @@ export function clean(k: string, input: Row) {
         "rate",
         "opening",
         "creditLimit",
+        "unitCost",
+        "bags",
         "discount",
         "initial",
         "amount",
@@ -331,6 +366,28 @@ export function clean(k: string, input: Row) {
     suppliers: "name",
   };
   for (const f of required[k].split(" ")) check(r[f], label[f] + " required");
+  if (r.bags)
+    check(/^[1-9]\d*$/.test(r.bags), "Enter a positive whole bag count");
+  if (r.expiry) check(r.expiry >= r.date, "Expiry precedes receipt");
+  if (k === "batches")
+    for (const day of [r.expected, r.actual])
+      check(!day || day >= r.date, "Harvest precedes batch start");
+  if (k === "stock") {
+    if (r.useBatch)
+      check(r.movement === "Used", "Only usage can be allocated to production");
+    if (["Used", "Wastage", "Adjustment -"].includes(r.movement))
+      check(
+        !r.unitCost && !r.expiry,
+        "Issue costs and expiry come from receipts",
+      );
+    if (r.movement === "Wastage")
+      check(r.reason || r.notes, "Enter a wastage reason");
+  }
+  if (r.costType)
+    check(
+      r.batch && r.treatment === "Operating",
+      "Allocate only operating costs with a batch",
+    );
   if (r.email)
     check(z.string().email().safeParse(r.email).success, "Invalid email");
   if (r.qty) check(+r.qty > 0, "Quantity must be positive");
@@ -430,36 +487,7 @@ export function enrich(d: Data, end = "9999-12-31") {
   return out;
 }
 export function inventory(d: Data) {
-  const rows: Row[] = [];
-  for (const [k, f, sign] of [
-    ["harvest", "net", 1],
-    ["sales", "qty", -1],
-    ["stock", "qty", 1],
-  ] as const)
-    for (const r of d[k]) {
-      const unit = r.unit || "kg",
-        key = JSON.stringify([r.batch, r.item, unit.toLowerCase()]);
-      let a = rows.find((x) => x.key === key);
-      if (!a) {
-        a = {
-          key,
-          batch: r.batch,
-          item: r.item,
-          unit,
-          balance: "0",
-          received: "0",
-          issued: "0",
-        };
-        rows.push(a);
-      }
-      const neg =
-          sign < 0 || ["Used", "Adjustment -", "Wastage"].includes(r.movement),
-        side = neg ? "issued" : "received";
-      a[side] =
-        known(r[f]) && known(a[side]) ? dec(a[side]).plus(r[f]).toString() : NA;
-      a.balance = net(a.received, a.issued);
-    }
-  return rows;
+  return valuation(d).pools;
 }
 export function validate(d: Data) {
   const full = enrich(d);
@@ -475,13 +503,19 @@ export function validate(d: Data) {
     ...full.sales,
     ...full.stock,
     ...full.expenses,
-  ])
+  ]) {
+    if (r.useBatch)
+      check(
+        byBatch.has(r.useBatch) && byBatch.get(r.useBatch)!.date <= r.date,
+        "Choose a valid consuming batch",
+      );
     if (r.batch) {
       const b = byBatch.get(r.batch);
       check(b && b.date <= r.date, "Select a batch active by this date");
       if (r.item && r.unit === undefined)
         check(b.item === r.item, "Item must match batch");
     }
+  }
   for (const p of d.payments)
     check(
       byInvoice.has(p.invoice) && byInvoice.get(p.invoice)! <= p.date,
@@ -505,44 +539,7 @@ export function validate(d: Data) {
         "Allocation mismatch",
       );
     }
-  const events = [
-    ...full.harvest.map((r) => ({ ...r, delta: r.net })),
-    ...full.sales.map((r) => ({
-      ...r,
-      delta: dec(r.qty).negated().toString(),
-    })),
-    ...full.stock.map((r) => ({
-      ...r,
-      delta:
-        (["Used", "Adjustment -", "Wastage"].includes(r.movement) ? "-" : "") +
-        r.qty,
-    })),
-  ] as Row[];
-  const balances = new Map<string, Decimal>();
-  for (const r of events.sort(
-    (a, b) =>
-      a.date.localeCompare(b.date) ||
-      Number(a.delta.startsWith("-")) - Number(b.delta.startsWith("-")),
-  )) {
-    if (!known(r.delta)) continue;
-    const key = JSON.stringify([
-      r.batch,
-      r.item,
-      (r.unit || "kg").toLowerCase(),
-    ]);
-    const balance = (balances.get(key) || dec(0)).plus(r.delta);
-    check(
-      balance.gte(0),
-      "Insufficient verified stock for " +
-        r.item +
-        " " +
-        r.batch +
-        " on " +
-        fmt(r.date) +
-        ". Record harvest or opening stock first.",
-    );
-    balances.set(key, balance);
-  }
+  stockCheck(full);
 }
 export function register(d: Data) {
   const rows: Row[] = [];

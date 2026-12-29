@@ -195,7 +195,7 @@ test("encrypted archive round-trip, tamper rejection and restore against synthet
   );
   data.settings = [
     { id: "farm", value: { company: "SYNTHETIC ONLY" } },
-      ...["payment","account","supplier","customer","sale"].map(k=>({id:k+"-detail:"+crypto.randomUUID(),value:{notes:"Fixture"}})),
+      ...["stock","harvest","batch","payment","account","supplier","customer","sale"].map(k=>({id:k+"-detail:"+crypto.randomUUID(),value:{notes:"Fixture"}})),
     {
       id: "expense-detail:" + crypto.randomUUID(),
       value: { payer: "Synthetic payer" },

@@ -49,7 +49,7 @@ export function validateTables(data: any) {
       (r: any) =>
         r.id !== "farm" &&
         !/^ledger:(chart|JV-\d{8})$/.test(r.id) &&
-        !/^(expense|sale|account|payment|customer|supplier)-detail:[a-f0-9-]{36}$/i.test(
+        !/^(stock|harvest|batch|expense|sale|account|payment|customer|supplier)-detail:[a-f0-9-]{36}$/i.test(
           r.id,
         ) &&
         !r.id.startsWith("draft:"),
@@ -93,6 +93,9 @@ export async function replaceArchive(
         ? {
             where: {
               OR: [
+                { id: { startsWith: "stock-detail:" } },
+                { id: { startsWith: "harvest-detail:" } },
+                { id: { startsWith: "batch-detail:" } },
                 { id: { startsWith: "customer-detail:" } },
                 { id: { startsWith: "supplier-detail:" } },
                 { id: { startsWith: "payment-detail:" } },

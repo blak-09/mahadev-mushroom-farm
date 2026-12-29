@@ -1,3 +1,4 @@
+import { operations } from "./operations";
 import { agingReport } from "./outstanding";
 import { packTotal } from "./summary";
 import {
@@ -15,7 +16,6 @@ import {
   NA,
   csr,
   register,
-  inventory,
   dec,
   dateFields,
 } from "./farm";
@@ -123,6 +123,17 @@ export function metrics(d: Data) {
   };
 }
 export function report(all: Data, k: string, f: Row): Table {
+  if (
+    [
+      "inventory",
+      "stockLedger",
+      "wastage",
+      "wasteMonth",
+      "wasteBatch",
+      "batchCosts",
+    ].includes(k)
+  )
+    return operations(all, k, f);
   if (k === "receivables" || k === "payables") return agingReport(all, k, f);
   const d = filterData(all, f),
     m = metrics(d);
@@ -320,18 +331,6 @@ export function report(all: Data, k: string, f: Row): Table {
       sum(a, "amount"),
     ]);
     totals = ["Total", String(d.expenses.length), sum(d.expenses, "amount")];
-  } else if (k === "inventory") {
-    cols = [
-      "Item",
-      "Batch",
-      "Unit",
-      "Received incl. opening",
-      "Issued",
-      "Closing",
-    ];
-    rows = inventory(all)
-      .filter((r) => !f.batch || r.batch === f.batch)
-      .map((r) => [r.item, r.batch, r.unit, r.received, r.issued, r.balance]);
   } else if (k === "customer" || k === "supplier") {
     const cust = k === "customer",
       field = cust ? "party" : "vendor";

@@ -616,7 +616,13 @@ test("ledger and journal role boundaries are enforced at the API", async () => {
       (await send("?ledger&revision=0")).status,
       who === viewer ? 403 : 200,
     );
-    for (const action of ["chart", "reverse", "reconcile", "journal"]) {
+    for (const action of [
+      "chart",
+      "countStock",
+      "reverse",
+      "reconcile",
+      "journal",
+    ]) {
       if (who === viewer || (who === staff && action !== "journal"))
         assert.equal((await send("", { action, revision: 0 })).status, 403);
     }

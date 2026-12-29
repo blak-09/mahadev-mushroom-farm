@@ -159,6 +159,29 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Browser purchase, supplier payment and receipts screen verified.",
     );
+    step = "stock valuation";
+    await click("Inventory Management");
+    await page
+      .locator("table.inventory")
+      .getByText("Second material", { exact: true })
+      .waitFor();
+    await page
+      .locator("table.inventory")
+      .getByText("Browser material", { exact: true })
+      .waitFor();
+    await click("Stock Ledger");
+    await page
+      .locator("table.stockLedger")
+      .getByText("BROWSER-1", { exact: true })
+      .first()
+      .waitFor();
+    await click("Batch Costs & Yield");
+    await page.locator("table.batchCosts").waitFor();
+    await click("Monthly Wastage");
+    await page.locator("table.wasteMonth").waitFor();
+    console.log(
+      "Browser inventory, stock ledger, batch costs and monthly wastage verified.",
+    );
     step = "accounting";
     await click("Accounting");
     step = "chart";

@@ -246,6 +246,12 @@ export function Transactions() {
                           all.stock.map((r) => r.unit),
                         ),
                       )}
+                      {field("stockGroup", "Stock category", [
+                        "Raw Materials",
+                        "Packaging Materials",
+                        "Finished Goods",
+                      ])}
+                      {field("expiry", "Expiry", undefined, "date")}
                       {field("rate", "Rate (INR)")}
                       {field("discount", "Discount (INR)")}
                       {taxChoice(entry, set)}
@@ -318,6 +324,8 @@ export function Transactions() {
                       <legend>Item {i + 2}</legend>
                       <div className="settings">
                         {Object.entries({
+                          stockGroup: "Stock category",
+                          expiry: "Expiry",
                           description: "Material / product",
                           unit: "Unit",
                           qty: "Quantity",
@@ -329,6 +337,7 @@ export function Transactions() {
                             <label key={key}>
                               {label}
                               <input
+                                type={key === "expiry" ? "date" : "text"}
                                 list={"tx-" + key}
                                 value={r[key] || ""}
                                 onChange={(e) =>

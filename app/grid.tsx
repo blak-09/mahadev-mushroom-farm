@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { useFarm, fileData } from "./context";
 import {
+  inventory,
   fields,
   label,
   names,
@@ -155,6 +156,104 @@ function Tabs() {
     </div>
   );
 }
+function PhysicalCount() {
+  const { raw, run, admin } = useFarm();
+  const [key, select] = useState(""),
+    [counted, count] = useState(""),
+    [busy, wait] = useState(false);
+  if (!admin) return null;
+  const balances = inventory(enrich(raw, today())).filter((r) =>
+    known(r.balance),
+  );
+  const p = balances.find((r) => r.key === key);
+  const diff = p && known(counted) ? dec(counted).minus(p.balance) : null;
+  return (
+    <details>
+      <summary>Reconcile physical stock · {fmt(today())}</summary>
+      <form
+        className="settings"
+        onSubmit={async (e) => {
+          e.preventDefault();
+          if (
+            !p ||
+            !diff ||
+            busy ||
+            diff.eq(0) ||
+            !confirm(
+              "Approve adjustment of " +
+                diff.toString() +
+                " " +
+                p.unit +
+                " for " +
+                p.item +
+                "?",
+            )
+          )
+            return;
+          const form = e.currentTarget;
+          const entry = {
+            ...Object.fromEntries(new FormData(form)),
+            id: crypto.randomUUID(),
+            date: today(),
+            key,
+            counted,
+          };
+          wait(true);
+          try {
+            if (await run({ action: "countStock", entry })) {
+              form.reset();
+              select("");
+              count("");
+            }
+          } finally {
+            wait(false);
+          }
+        }}
+      >
+        <label>
+          Stock balance
+          <select
+            value={key}
+            required
+            onChange={(e) => {
+              select(e.target.value);
+              count("");
+            }}
+          >
+            <option value="">Choose stock</option>
+            {balances.map((r) => (
+              <option value={r.key} key={r.key}>
+                {r.item} · {r.batch || "General"} · {r.balance} {r.unit}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label>
+          Physical count
+          <input
+            required
+            inputMode="decimal"
+            value={counted}
+            onChange={(e) => count(e.target.value)}
+          />
+        </label>
+        {diff?.gt(0) && (
+          <label>
+            Unit cost of excess (INR)
+            <input name="unitCost" inputMode="decimal" />
+          </label>
+        )}
+        <label>
+          Reason
+          <input name="notes" required />
+        </label>
+        <button disabled={busy || !diff || diff.eq(0)} className="primary">
+          Approve adjustment {diff?.toString()}
+        </button>
+      </form>
+    </details>
+  );
+}
 export function TableView() {
   const { page: k, d, f, go, download, preview } = useFarm(),
     t = report(d, k, f),
@@ -162,6 +261,28 @@ export function TableView() {
     a = salesSummary(filterData(d, f).sales);
   return (
     <div className="panel">
+      {k === "inventory" && (
+        <>
+          <PhysicalCount />
+          <p>
+            Moving weighted average by batch, item and unit. Missing costs
+            remain unknown. Expiry assumes earliest dates are used first.
+          </p>
+        </>
+      )}
+      {k === "batchCosts" && (
+        <p>
+          Batch lifetime through {fmt(f.to)}. Yield compares accepted kg with
+          target. Estimated margin uses net sales less cost of goods sold. Costs
+          include allocated materials and approved batch expenses.
+        </p>
+      )}
+      {k === "wastage" && (
+        <p>
+          Harvest rejection is excluded before stocking. Record later losses in
+          Inventory Movements using Wastage.
+        </p>
+      )}
       <Filters detail />
       <div className="actions bar">
         {k === "monthly" && (
@@ -297,7 +418,8 @@ export function Grid() {
     locked = !edit || (!!lock && isDay);
   const lockedRow = (r?: Row) =>
     !!r &&
-    (!!r.returnOf ||
+    (!!r.counted ||
+      !!r.returnOf ||
       !!r.side ||
       !!r.settlementId ||
       (k === "stock" &&
@@ -486,7 +608,7 @@ export function Grid() {
       );
       if (b) {
         r.batch = b.name;
-        if (cols.includes("item")) r.item = b.item;
+        if (k !== "stock" && cols.includes("item")) r.item = b.item;
         if (cols.includes("stage")) r.stage = b.stage;
         if (cols.includes("room")) r.room = b.room;
       }
@@ -508,6 +630,18 @@ export function Grid() {
     ];
   const choicesFor: Record<string, string[]> = {
     ...choices(k),
+    useBatch: raw.batches
+      .filter((b) => !isRetired(c, "batch", b.name))
+      .map((b) => b.name),
+    reason: [
+      "Spoilage",
+      "Contamination",
+      "Expired Stock",
+      "Damaged Packaging",
+      "Transportation Damage",
+      "Quality Rejection",
+      "Production Loss",
+    ],
     repeat: ["Monthly"],
     approval: ["Pending"],
     party: raw.customers
@@ -808,6 +942,19 @@ export function Grid() {
             {extra ? "Hide" : "Show"} payment details
           </button>
         </div>
+      )}
+      {k === "harvest" && (
+        <p>
+          Gross less wastage is accepted into stock. Enter verified cost per
+          accepted kg. Leave unknown costs blank.
+        </p>
+      )}
+      {k === "stock" && (
+        <p>
+          For production usage select Used and the consuming batch. Leave the
+          source batch blank for general stock. Enter cost only for incoming
+          stock.
+        </p>
       )}
       {k === "expenses" && (
         <div className="actions bar">
@@ -1349,6 +1496,9 @@ export function Grid() {
                           [
                             "status",
                             "movement",
+                            "stockGroup",
+                            "useBatch",
+                            "costType",
                             "approval",
                             "repeat",
                             "treatment",

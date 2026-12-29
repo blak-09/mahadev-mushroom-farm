@@ -1,4 +1,5 @@
 import { check, Data, dec, Row, shift, today } from "./farm";
+import { valuation } from "./stock-cost";
 import { z } from "zod";
 
 export const groups = [
@@ -40,6 +41,10 @@ const controls: [string, string, number][] = [
   ["1100", "Customer receivables", 0],
   ["1150", "Unconfirmed sales balances", 0],
   ["1200", "Inventory", 0],
+  ["1210", "Production in progress", 0],
+  ["1220", "Stock receipts clearing", 0],
+  ["6200", "Stock losses", 5],
+  ["8010", "Purchase return variance", 7],
   ["1300", "Supplier advances", 0],
   ["1500", "Fixed assets", 0],
   ["1510", "Accumulated depreciation", 0],
@@ -262,7 +267,11 @@ export function sources(d: Data, openingDate = today(), only?: Set<string>) {
           check(!+r.initial, "Depreciation must be non-cash");
           pair("6100", "1510", r.amount);
         } else {
-          pair(expense[r.treatment] || "6000", ap, r.amount);
+          pair(
+            r.costType ? "1210" : expense[r.treatment] || "6000",
+            ap,
+            r.amount,
+          );
           pair(ap, cash, r.initial);
         }
       } else if (k === "payments") {
@@ -316,6 +325,42 @@ export function sources(d: Data, openingDate = today(), only?: Set<string>) {
           lines,
         });
     }
+  if (!only || [...only].some((s) => s.startsWith("cost:"))) {
+    for (const m of valuation(d).rows) {
+      const source = "cost:" + m.source;
+      if ((only && !only.has(source)) || !/^\d/.test(m.cost)) continue;
+      const accounts: Record<string, string[]> = {
+        Opening: ["1200", "3000"],
+        Received: ["1200", "1220"],
+        "Adjustment +": ["1200", "3100"],
+        "Adjustment -": ["3100", "1200"],
+        Used: [m.useBatch ? "1210" : "6000", "1200"],
+        Harvest: ["1200", "1210"],
+        Sale: ["5000", "1200"],
+        "Sales return": ["1200", "5000"],
+        Wastage: ["6200", "1200"],
+        "Purchase return": ["8010", "1200"],
+      };
+      const codes = accounts[m.kind];
+      if (!codes) continue;
+      const value = m.credit ? dec(m.cost).minus(m.credit) : dec(m.cost);
+      if (value.eq(0)) continue;
+      const [dr, cr] = value.lt(0) ? codes.reverse() : codes,
+        v = value.abs().toFixed(2);
+      result.set(source, {
+        source,
+        date: m.date,
+        reference: m.reference,
+        narration: [m.kind, m.item, m.batch, m.useBatch, m.reason]
+          .filter(Boolean)
+          .join(" · "),
+        lines: [
+          { code: dr, debit: v, credit: "0" },
+          { code: cr, debit: "0", credit: v },
+        ],
+      });
+    }
+  }
   return result;
 }
 function active(b: Books) {
@@ -370,6 +415,13 @@ export function synchronize(
   const start = b.journals.length;
   if (touched) {
     const existing = active(b);
+    const moves = [...touched].filter((s) => /^(stock|sales|harvest):/.test(s));
+    if (moves.length) {
+      for (const key of moves) touched.add("cost:" + key);
+      for (const key of existing.keys())
+        if (key.startsWith("cost:") || key.startsWith("sales:"))
+          touched.add(key.startsWith("cost:") ? key : "cost:" + key);
+    }
     for (const p of d.payments)
       if (
         (touched.has("sales:" + p.invoice) ||

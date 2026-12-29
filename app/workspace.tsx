@@ -34,6 +34,7 @@ import {
   range,
   fmt,
   today,
+  shift,
   enrich,
   inventory,
   sum,
@@ -106,7 +107,9 @@ export function Filters({ detail = false }: { detail?: boolean }) {
           stage: c.stage.split(","),
           party: raw.customers.map((r) => r.name),
           vendor: raw.suppliers.map((r) => r.name),
-          item: c.item.split(","),
+          item: [
+            ...new Set([...c.item.split(","), ...raw.stock.map((r) => r.item)]),
+          ],
         }).map(([x, a]) => (
           <select
             key={x}
@@ -340,12 +343,22 @@ export default function Workspace() {
           r.pending,
         "payments",
       ]);
-  for (const r of inventory(all))
+  for (const r of inventory(enrich(raw, today()))) {
+    if (r.expiry && r.expiry <= shift(today(), 3))
+      alerts.push([
+        (r.expiry < today() ? "Expired" : "Expiring soon") +
+          " · " +
+          r.item +
+          " · " +
+          fmt(r.expiry),
+        "inventory",
+      ]);
     if (known(r.balance) && +r.balance <= +c.low)
       alerts.push([
         "Low inventory · " + r.item + " " + r.balance + " " + r.unit,
         "inventory",
       ]);
+  }
   if (+m.wasteRate > +c.high)
     alerts.push(["Wastage exceeds " + c.high + "%", "wastage"]);
   for (const r of all.sales)

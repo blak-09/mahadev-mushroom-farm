@@ -42,7 +42,19 @@ export const groups: [string, any, string[]][] = [
   [
     "Farm Operations",
     Sprout,
-    ["harvest", "batches", "rooms", "flush", "wastage", "inventory", "stock"],
+    [
+      "harvest",
+      "batches",
+      "rooms",
+      "flush",
+      "wastage",
+      "wasteMonth",
+      "wasteBatch",
+      "inventory",
+      "stockLedger",
+      "batchCosts",
+      "stock",
+    ],
   ],
   [
     "Finance",

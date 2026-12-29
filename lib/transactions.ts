@@ -58,6 +58,8 @@ export function lineAmount(x: Row) {
 }
 const item = z
   .object({
+    expiry: z.string().optional(),
+    stockGroup: z.string().optional(),
     description: z.string(),
     unit: z.string(),
     qty: z.string(),
@@ -85,6 +87,8 @@ export function purchase(
       discount: "",
       tax: "",
       taxRate: "",
+      expiry: "",
+      stockGroup: "",
       ...part,
       id: i ? crypto.randomUUID() : x.id,
       initial: "0",
@@ -222,6 +226,8 @@ function one(d: Data, raw: unknown, c: Row): Line[] {
     item: row.description,
     unit: row.unit,
     qty: row.qty,
+    expiry: original ? "" : x.expiry || "",
+    stockGroup: original ? "" : x.stockGroup || "",
     movement: original ? "Used" : "Received",
     notes: row.purchase + " · " + row.bill,
   });
