@@ -478,6 +478,31 @@ export function Grid() {
     redo = useRef<Row[][]>([]),
     container = useRef<HTMLDivElement>(null);
   const filter = { from: day, to: day };
+  const [previousDraft, showDraft] = useState<Row[]>([]);
+  const edited = useRef(false);
+  const savedDates = new Set(
+    raw[k].filter((r) => !r.purchase).map((r) => r.date),
+  );
+  const draftDates = (state.draftDays || ([] as string[]))
+    .filter((v: string) => v.startsWith(k + ":"))
+    .map((v: string) => v.split(":")[1]) as string[];
+  const dates = [...new Set([...savedDates, ...draftDates])]
+    .filter(Boolean)
+    .sort()
+    .reverse();
+  function switchDay(v: string) {
+    if (
+      v &&
+      v !== day &&
+      !busy &&
+      (!dirty ||
+        confirm(
+          "Leave this sheet? Drafts are excluded from reports until you press Save.",
+        ))
+    )
+      setDay(v);
+  }
+
   const draftKey =
     "draft:" + state.user.id + ":" + k + ":" + (isDay ? day : "all");
   useEffect(() => {
@@ -489,14 +514,26 @@ export function Grid() {
     undo.current = [];
     redo.current = [];
     focus([0, 0]);
+    edited.current = false;
+    showDraft([]);
     let alive = true;
     if (!locked)
       fetch("/api/farm?draft=" + encodeURIComponent(draftKey))
         .then((r) => r.json())
         .then((a) => {
-          if (alive && a?.rows && a?.revision === state.revision) {
-            status("Draft available");
-            if (confirm("Restore your saved draft?")) {
+          if (
+            alive &&
+            !edited.current &&
+            Array.isArray(a?.rows) &&
+            a.rows.length
+          ) {
+            if (a.revision !== state.revision) {
+              showDraft(a.rows);
+              return;
+            }
+            if (isDay || confirm("Restore your saved draft?")) {
+              status("Draft resumed · Press Save to post");
+
               if (a.partial) {
                 const changes = new Map<string, Row>(
                   a.rows.map((r: Row) => [r.id, r]),
@@ -525,7 +562,7 @@ export function Grid() {
       undo.current = [];
       redo.current = [];
     }
-  }, [state.revision]);
+  }, [state.revision, dirty, busy]);
   useEffect(() => {
     sheetDirty.current = dirty;
     return () => {
@@ -534,12 +571,14 @@ export function Grid() {
   }, [dirty, sheetDirty]);
   useEffect(() => {
     if (!dirty || busy) return;
+    let activeRequest = true;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
       e.returnValue = true;
     };
     window.addEventListener("beforeunload", warn);
     const id = setTimeout(async () => {
+      if (previousDraft.length) return;
       const pending = rows.filter(
         (r) => changed(r) && (baseline.has(r.id) || filled(r)),
       );
@@ -547,14 +586,23 @@ export function Grid() {
         { action: "draft", key: draftKey, rows: pending, partial: true },
         true,
       );
-      status(ok ? "Draft saved" : "Draft not saved");
+      if (activeRequest)
+        status(
+          ok
+            ? pending.length
+              ? "Draft only · Press Save to post"
+              : "No pending changes"
+            : "Draft failed · Press Save to retry",
+        );
     }, 600);
     return () => {
+      activeRequest = false;
       clearTimeout(id);
       window.removeEventListener("beforeunload", warn);
     };
-  }, [rows, dirty, busy, state.revision]);
+  }, [rows, dirty, busy, state.revision, previousDraft]);
   function update(a: Row[]) {
+    edited.current = true;
     if (a.length !== rows.length) sort(null);
     undo.current.push(rows);
     if (undo.current.length > 80) undo.current.shift();
@@ -751,7 +799,12 @@ export function Grid() {
     focus([indices[0], 0]);
   }
   async function save() {
+    if (busy) return false;
     if (!entered.length) return notify("Enter at least one row");
+    if (isDay && entered.some((r) => r.date !== day))
+      return notify(
+        "Use the report date to switch days. Every daily row must match that date.",
+      );
     if (k === "expenses" && entered.some((r) => !r.treatment)) {
       toggle(true);
       return notify("Select classification for every expense in details");
@@ -765,17 +818,37 @@ export function Grid() {
     if (!edits.length) {
       mark(false);
       status("Up to date");
-      return;
+      return true;
     }
     loading(true);
-    const a = await run({ action: "save", k, rows: edits, draftKey });
+    const a = await run({
+      action: "save",
+      k,
+      rows: edits,
+      draftKey: previousDraft.length ? undefined : draftKey,
+    });
     if (a) {
       mark(false);
-      status("Saved");
+      status(
+        edits.some((r) => r.approval === "Pending")
+          ? "Saved · Awaiting approval"
+          : "Saved · " + (isDay ? fmt(day) : names[k]),
+      );
       undo.current = [];
       redo.current = [];
     }
     loading(false);
+    return !!a;
+  }
+  async function exportSheet(mode: "excel" | "pdf" | "preview") {
+    if (dirty && !(await save())) return;
+    if (isDay && !valid.length)
+      return notify(
+        "No posted rows for this day. Check the date and approval status.",
+      );
+    const options = isDay ? { filter, id: lock?.id } : {};
+    if (mode === "preview") preview(k, options);
+    else download(k, { ...options, directPDF: mode === "pdf" });
   }
   useEffect(() => {
     focus([visible[start] ?? 0, 0]);
@@ -797,19 +870,76 @@ export function Grid() {
       : names[k] + (isDay ? " · " + fmt(day) : "");
   return (
     <section className={"panel sheet " + (full ? "full" : "")} ref={container}>
+      {isDay && (
+        <div className="actions">
+          <select
+            aria-label="Saved dates"
+            value={dates.includes(day) ? day : ""}
+            onChange={(e) => switchDay(e.target.value)}
+          >
+            <option value="">Saved dates</option>
+            {dates.map((date) => (
+              <option key={date} value={date}>
+                {fmt(date)}
+                {savedDates.has(date) ? " · Saved" : ""}
+                {draftDates.includes(date) ? " · Draft" : ""}
+              </option>
+            ))}
+          </select>
+          <button
+            disabled={busy || day === today()}
+            onClick={() => switchDay(today())}
+          >
+            Today
+          </button>
+          <small>
+            {list.filter(posted).length} posted ·{" "}
+            {list.filter((r) => !posted(r)).length} pending or rejected ·{" "}
+            {fmt(day)}
+          </small>
+        </div>
+      )}
+      {!!previousDraft.length && (
+        <details>
+          <summary>
+            Older draft · Records changed since this draft. Review before
+            copying any missing values.
+          </summary>
+          {previousDraft.map((r, i) => (
+            <p key={i}>
+              {Object.entries(r)
+                .filter(([key, v]) => v && label[key])
+                .map(([key, v]) => label[key] + " " + v)
+                .join(" · ")}
+            </p>
+          ))}
+          <small>Draft autosave paused to protect this copy.</small>
+          <button
+            onClick={async () => {
+              if (
+                confirm(
+                  "Discard this older private draft? Posted records stay unchanged.",
+                ) &&
+                (await run(
+                  { action: "draft", key: draftKey, rows: [], partial: true },
+                  true,
+                ))
+              )
+                showDraft([]);
+            }}
+          >
+            Discard older draft
+          </button>
+        </details>
+      )}
       <div className="actions">
         {isDay && (
           <input
             type="date"
             aria-label="Report date"
             value={day}
-            onChange={(e) => {
-              if (
-                e.target.value &&
-                (!dirty || confirm("Leave this sheet and switch dates?"))
-              )
-                setDay(e.target.value);
-            }}
+            disabled={busy}
+            onChange={(e) => switchDay(e.target.value)}
           />
         )}
         {!locked && (
@@ -914,19 +1044,19 @@ export function Grid() {
             {lock ? "Reopen" : "Finalize"}
           </button>
         )}
-        <button
-          disabled={dirty}
-          onClick={() => download(k, isDay ? { filter, id: lock?.id } : {})}
-        >
+        <button disabled={busy} onClick={() => exportSheet("excel")}>
           <Download />
-          Excel
+          {dirty ? "Save & Excel" : "Excel"}
         </button>
-        <button
-          disabled={dirty}
-          onClick={() => preview(k, isDay ? { filter, id: lock?.id } : {})}
-        >
+        {isDay && (
+          <button disabled={busy} onClick={() => exportSheet("pdf")}>
+            <Download />
+            {dirty ? "Save & download PDF" : "Download PDF"}
+          </button>
+        )}
+        <button disabled={busy} onClick={() => exportSheet("preview")}>
           <FileText />
-          PDF
+          {dirty ? "Save & preview PDF" : "Preview PDF"}
         </button>
         <button onClick={() => max(!full)} title="Full screen">
           <Maximize />

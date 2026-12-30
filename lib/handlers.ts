@@ -350,6 +350,19 @@ export function farmHandlers(
       await db.$transaction(
         async (t) => ({
           user: u,
+          draftDays:
+            u.role === "Viewer"
+              ? []
+              : (
+                  await t.settings.findMany({
+                    where: { id: { startsWith: "draft:" + u.id + ":" } },
+                    select: { id: true },
+                  })
+                )
+                  .map((x) => x.id.slice(("draft:" + u.id + ":").length))
+                  .filter((x) =>
+                    /^(sales|expenses|harvest):\d{4}-\d{2}-\d{2}$/.test(x),
+                  ),
           backupReady: admin && backupAvailable(),
           webRestore: admin && localRestore(),
           ...(await initialPages(t, u)),
@@ -537,11 +550,14 @@ export function farmHandlers(
               revision: b.revision,
               partial: b.partial === true,
             };
-            await t.settings.upsert({
-              where: { id: b.key },
-              create: { id: b.key, value },
-              update: { value },
-            });
+            if (!value.rows.length)
+              await t.settings.deleteMany({ where: { id: b.key } });
+            else
+              await t.settings.upsert({
+                where: { id: b.key },
+                create: { id: b.key, value },
+                update: { value },
+              });
             return { revision: b.revision };
           }
           let before: any = null,

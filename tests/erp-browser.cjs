@@ -265,6 +265,71 @@ module.exports = async function testGrid(origin, name, password) {
     );
     await click("Daily Expenses");
     await page.locator("table.expenses").waitFor();
+    step = "historical expense draft";
+    await input("Report date", "2025-03-07");
+    await page.waitForFunction(
+      () => document.querySelector('[data-pos="0-6"]')?.value === "",
+    );
+    await input("Category 3", "Synthetic category");
+    await input("Purpose 3", "Earlier entry");
+    await amount.pressSequentially("18.75");
+    await page.locator(".sheet .bar select").first().selectOption("Operating");
+    await page
+      .getByText("Draft only · Press Save to post", { exact: true })
+      .waitFor();
+    step = "historical draft reload";
+    await page.reload();
+    await click("Daily Expenses");
+    const revisit = async () => {
+      await page.getByLabel("Saved dates").selectOption("2025-03-07");
+      await page.waitForFunction(
+        () => document.querySelector('[data-pos="0-6"]')?.value === "18.75",
+      );
+    };
+    await revisit();
+    const take = async (label) => {
+      step = label;
+      const [file] = await Promise.all([
+        page.waitForEvent("download"),
+        click(label),
+      ]);
+      const chunks = [];
+      for await (const chunk of await file.createReadStream())
+        chunks.push(chunk);
+      return Buffer.concat(chunks);
+    };
+    const wb = new (require("exceljs").Workbook)();
+    await wb.xlsx.load(await take("Save & Excel"));
+    assert(wb.worksheets[0].getRow(3).values.includes(18.75));
+    assert.equal(
+      (await take("Download PDF")).subarray(0, 4).toString(),
+      "%PDF",
+    );
+    step = "monthly rollup";
+    await click("Monthly Expenses");
+    await page
+      .locator("table.monthlyExpenses")
+      .getByText(/18[.]75/)
+      .first()
+      .waitFor();
+    step = "historical dashboard";
+    await click("Dashboard");
+    await page
+      .locator(".kpi")
+      .filter({ hasText: "Total Expenses" })
+      .filter({ hasText: /18[.]75/ })
+      .first()
+      .waitFor();
+    step = "posted history";
+    await page.reload();
+    await click("Daily Expenses");
+    await revisit();
+    await page
+      .getByRole("button", { name: "Download PDF", exact: true })
+      .waitFor();
+    console.log(
+      "Backdated draft, posted reload, Excel amount, PDF download, monthly and dashboard totals verified.",
+    );
     step = "mobile";
 
     await page.setViewportSize({ width: 390, height: 844 });

@@ -193,8 +193,12 @@ export default function Workspace() {
     modal("");
     query("");
     if (innerWidth < 900) collapse(true);
-    if (k === "home") setF(initial());
+    if (k === "home" && ["monthly", "monthlyExpenses"].includes(page))
+      setF({ from: f.from, to: f.to });
+    else if (k === "home" && !["sales", "expenses", "harvest"].includes(page))
+      setF(initial());
     else if (
+      (k === "home" && ["sales", "expenses", "harvest"].includes(page)) ||
       ["monthly", "monthlyExpenses", "annual", "annualExpenses"].includes(k)
     )
       setF({
@@ -226,6 +230,14 @@ export default function Workspace() {
       const r = await post({ ...b, revision: rev.current });
       const a = await r.json();
       if (b.action !== "draft") rev.current = a.revision;
+      else
+        set((current: any) => {
+          const key = b.key.slice(("draft:" + current.user.id + ":").length);
+          const days = new Set<string>(current.draftDays);
+          if (b.rows.length) days.add(key);
+          else days.delete(key);
+          return { ...current, draftDays: [...days] };
+        });
       if (!quiet) {
         await refresh();
         notify("Saved successfully");
@@ -239,11 +251,12 @@ export default function Workspace() {
   async function output(k: string, x: any = {}, pdf = false) {
     loading(true);
     try {
+      const { directPDF, ...options } = x;
       const res = await post({
-        action: pdf ? "pdf" : "excel",
+        action: pdf || directPDF ? "pdf" : "excel",
         filter: f,
         k,
-        ...x,
+        ...options,
       });
       const url = URL.createObjectURL(await res.blob()),
         name = res.headers.get("content-disposition")!.split('"')[1];

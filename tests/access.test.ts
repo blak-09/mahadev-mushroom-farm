@@ -483,7 +483,7 @@ test("draft autosave rechecks account and revision before replacing a draft", as
   const draft = {
     action: "draft",
     key: "draft:" + staff.id + ":rooms",
-    rows: [],
+    rows: [{ name: "Synthetic room" }],
     revision: 0,
   };
   fake.auditLog.findFirst = async () => ({ id: 2 });
