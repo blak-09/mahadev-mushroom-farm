@@ -17,10 +17,11 @@ module.exports = async function testGrid(origin, name, password) {
   });
   let step = "login";
   try {
-    const page = await browser.newPage({
+    const context = await browser.newContext({
       viewport: { width: 1480, height: 900 },
       serviceWorkers: "block",
     });
+    const page = await context.newPage();
     page.setDefaultTimeout(60000);
     page.on("pageerror", (e) => console.log("Browser error", step, e.name));
     page.on("response", (r) => {
@@ -332,6 +333,109 @@ module.exports = async function testGrid(origin, name, password) {
       "Backdated draft, posted reload, Excel amount, PDF download, monthly and dashboard totals verified.",
     );
 
+    step = "cross-tab delete and draft protection";
+    const other = await page.context().newPage();
+    await other.route("**/*", (route) =>
+      new URL(route.request().url()).origin === origin
+        ? route.continue()
+        : route.abort(),
+    );
+    await other.goto(origin, { waitUntil: "networkidle" });
+    await other
+      .getByRole("button", { name: "Daily Expenses", exact: true })
+      .click();
+    await other.getByLabel("Saved dates").selectOption("2025-03-07");
+    await other.getByText(/1 posted ·/).waitFor({ timeout: 10000 });
+    step = "cancel delete";
+    const remove = page.getByRole("button", {
+      name: "Delete selected row",
+      exact: true,
+    });
+    page.once("dialog", (d) => d.dismiss());
+    await remove.click();
+    assert.equal(await amount.inputValue(), "18.75");
+    step = "draft refresh protection";
+    await amount.fill("19.75");
+    await page
+      .getByText("Draft only · Press Save to post", { exact: true })
+      .waitFor({ timeout: 8000 });
+    await page.getByTitle("Refresh", { exact: true }).click();
+    assert.equal(await amount.inputValue(), "19.75");
+    page.once("dialog", (d) => d.accept());
+    step = "discard edits";
+    await click("Discard edits");
+    await page.waitForFunction(
+      () => document.querySelector('[data-pos="0-6"]')?.value === "18.75",
+    );
+    step = "safe save after unrelated update";
+    await amount.fill("20.75");
+    await page.evaluate(async () => {
+      const { revision } = await (await fetch("/api/farm")).json();
+      const r = await fetch("/api/farm", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "save",
+          k: "rooms",
+          revision,
+          rows: [
+            {
+              id: crypto.randomUUID(),
+              name: "Concurrent room",
+              status: "Available",
+            },
+          ],
+        }),
+      });
+      if (!r.ok) throw Error("fixture");
+    });
+    await click("Save");
+    await page
+      .getByText("Saved successfully", { exact: true })
+      .waitFor({ timeout: 10000 });
+    await other.bringToFront();
+    await other.waitForFunction(
+      () => document.querySelector('[data-pos="0-6"]')?.value === "20.75",
+      null,
+      { timeout: 10000 },
+    );
+    step = "same-row conflict preserves both versions";
+    await page.bringToFront();
+    await amount.fill("21.75");
+    const peerAmount = other.locator('[data-pos="0-6"]');
+    await peerAmount.fill("22.75");
+    await other.getByRole("button", { name: "Save", exact: true }).click();
+    await other
+      .getByText("Saved successfully", { exact: true })
+      .waitFor({ timeout: 10000 });
+    await click("Save");
+    await page
+      .getByRole("alert")
+      .filter({ hasText: /Another session changed this row/ })
+      .waitFor({ timeout: 10000 });
+    assert.equal(await amount.inputValue(), "21.75");
+    assert.equal(await peerAmount.inputValue(), "22.75");
+    page.once("dialog", (d) => d.accept());
+    await click("Discard edits");
+    await page.waitForFunction(
+      () => document.querySelector('[data-pos="0-6"]')?.value === "22.75",
+      null,
+      { timeout: 10000 },
+    );
+    console.log(
+      "Concurrent same-row update rejected and unsaved input retained until explicit discard.",
+    );
+    await other.bringToFront();
+    step = "confirmed delete synchronizes other tab";
+    page.once("dialog", (d) => d.accept());
+    await remove.click();
+    await page.getByText(/0 posted ·/).waitFor({ timeout: 10000 });
+    await other.getByText(/0 posted ·/).waitFor({ timeout: 10000 });
+    await other.close();
+    await page.bringToFront();
+    console.log(
+      "Cancelled deletion, draft protection, discard, stale revision retry and synced deletion passed.",
+    );
     step = "November sales stock setup";
     await page.evaluate(async () => {
       const date = "2026-11-10",
@@ -479,8 +583,15 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Synthetic browser login, 11/9 columns, decimal input, posted expense reload and mobile grid overflow passed.",
     );
-  } catch {
-    throw new Error("Browser check failed at " + step);
+  } catch (e) {
+    throw new Error(
+      "Browser check failed at " +
+        step +
+        " " +
+        e.name +
+        " " +
+        (e.stack.match(/erp-browser[.]cjs:\d+/)?.[0] || ""),
+    );
   } finally {
     await browser.close();
   }

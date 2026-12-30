@@ -210,8 +210,10 @@ export default function Workspace() {
   const sheetDirty = useRef(false);
   const rev = useRef(0);
   const sequence = useRef(0);
-  async function refresh() {
-    const ticket = ++sequence.current;
+  const changes = useRef<BroadcastChannel | null>(null);
+  const writing = useRef(0);
+  const checking = useRef(false);
+  async function snapshot() {
     async function get(url: string) {
       const r = await fetch(url, { cache: "no-store" });
       if (r.status === 401) {
@@ -222,17 +224,40 @@ export default function Workspace() {
       if (!r.ok) throw Error("Could not load all farm records");
       return r.json();
     }
+    async function load() {
+      return completePages(await get("/api/farm"), get);
+    }
     try {
-      const a = await completePages(await get("/api/farm"), get);
-      if (ticket === sequence.current) {
-        rev.current = a.revision;
-        setLoadError(false);
-        set(a);
+      return await load();
+    } catch (e: any) {
+      if (
+        !/Records changed|Could not load|Failed to fetch|permissions changed/.test(
+          e.message,
+        )
+      )
+        throw e;
+      return load();
+    }
+  }
+  async function refresh(background = false) {
+    const ticket = ++sequence.current;
+    try {
+      const a = await snapshot();
+      if (ticket !== sequence.current) return;
+      if (
+        state &&
+        (a.user.id !== state.user.id || a.user.role !== state.user.role)
+      ) {
+        location.reload();
+        return;
       }
+      if (background && (sheetDirty.current || writing.current)) return;
+      rev.current = a.revision;
+      setLoadError(false);
+      set(a);
     } catch (e: any) {
       if (ticket === sequence.current) {
         setLoadError(true);
-        set(undefined);
       }
       throw e;
     }
@@ -242,6 +267,61 @@ export default function Workspace() {
     theme(localStorage.theme === "dark");
     collapse(innerWidth < 900);
   }, []);
+  useEffect(() => {
+    if (!state || state.user.role === "Viewer") return;
+    let active = true;
+    async function sync() {
+      if (
+        !active ||
+        document.hidden ||
+        checking.current ||
+        writing.current ||
+        sheetDirty.current
+      )
+        return;
+      checking.current = true;
+      try {
+        const r = await fetch("/api/farm?sync", { cache: "no-store" });
+        if (!active) return;
+        if (r.status === 401 || r.status === 403) {
+          location.reload();
+          return;
+        }
+        if (!r.ok) return;
+        const a = await r.json();
+        if (!active || sheetDirty.current || writing.current) return;
+        if (a.actor !== state.user.id || a.role !== state.user.role) {
+          location.reload();
+          return;
+        }
+        if (a.revision !== rev.current || loadError) await refresh(true);
+      } catch {
+        if (active)
+          notify("Could not sync. Your current view may be outdated.");
+      } finally {
+        checking.current = false;
+      }
+    }
+    const channel =
+      typeof BroadcastChannel === "function"
+        ? new BroadcastChannel("farm-changes")
+        : null;
+    changes.current = channel;
+    if (channel) channel.onmessage = sync;
+    window.addEventListener("focus", sync);
+    window.addEventListener("online", sync);
+    document.addEventListener("visibilitychange", sync);
+    const timer = setInterval(sync, 90000);
+    return () => {
+      active = false;
+      clearInterval(timer);
+      channel?.close();
+      changes.current = null;
+      window.removeEventListener("focus", sync);
+      window.removeEventListener("online", sync);
+      document.removeEventListener("visibilitychange", sync);
+    };
+  }, [state?.user?.id, state?.user?.role, loadError]);
   useEffect(() => {
     if (message) {
       const timer = setTimeout(() => notify(""), 6000);
@@ -299,7 +379,40 @@ export default function Workspace() {
     onFailure?: (reason: string) => void,
   ) {
     try {
-      const r = await post({ ...b, revision: rev.current });
+      writing.current++;
+      const base = rev.current;
+      let r: Response;
+      try {
+        r = await post({ ...b, revision: base });
+      } catch (error: any) {
+        if (
+          error.message !== "Records changed. Refresh before saving." ||
+          b.action !== "save" ||
+          !b.draftKey
+        )
+          throw error;
+        const latest = await snapshot();
+        if (
+          latest.user.id !== state.user.id ||
+          latest.user.role !== state.user.role
+        ) {
+          location.reload();
+          throw Error("Session changed");
+        }
+        const prior = new Map(state.data[b.k].map((row: Row) => [row.id, row]));
+        const now = new Map(latest.data[b.k].map((row: Row) => [row.id, row]));
+        if (
+          b.rows.some(
+            (row: Row) =>
+              JSON.stringify(prior.get(row.id)) !==
+              JSON.stringify(now.get(row.id)),
+          )
+        )
+          throw Error(
+            "Another session changed this row. Copy your edits and reopen this register before saving.",
+          );
+        r = await post({ ...b, revision: latest.revision });
+      }
       const a = await r.json();
       if (b.action !== "draft") rev.current = a.revision;
       else
@@ -310,15 +423,27 @@ export default function Workspace() {
           else days.delete(key);
           return { ...current, draftDays: [...days] };
         });
+      if (b.action !== "draft") changes.current?.postMessage("changed");
       if (!quiet) {
-        await refresh();
-        notify("Saved successfully");
+        try {
+          await refresh();
+          notify(
+            b.action === "delete"
+              ? "Deleted successfully"
+              : "Saved successfully",
+          );
+        } catch {
+          set(undefined);
+          notify("Change committed. Refresh failed. Use Retry to sync.");
+        }
       }
       return a;
     } catch (e: any) {
       onFailure?.(e.message);
       notify(e.message);
       return null;
+    } finally {
+      writing.current--;
     }
   }
   async function output(k: string, x: any = {}, pdf = false) {
@@ -361,6 +486,7 @@ export default function Workspace() {
             <p>
               Farm records are unavailable. Check your connection and try again.
             </p>
+            {message && <p role="status">{message}</p>}
             <button onClick={() => refresh().catch(() => {})}>Retry</button>
           </>
         ) : (
@@ -633,7 +759,16 @@ export default function Workspace() {
               <CalendarDays />
               {fmt(today())}
             </span>
-            <button title="Refresh" onClick={() => refresh().catch(() => {})}>
+            <button
+              title="Refresh"
+              onClick={() =>
+                sheetDirty.current
+                  ? notify("Save or discard edits before refreshing.")
+                  : refresh().catch(() =>
+                      notify("Refresh failed. Please retry."),
+                    )
+              }
+            >
               <RefreshCw />
             </button>
             <button
@@ -678,6 +813,20 @@ export default function Workspace() {
                 </div>
               )}
             </div>
+            {loadError && (
+              <p className="save-issue" role="alert">
+                Showing the last loaded records.{" "}
+                <button
+                  onClick={() =>
+                    refresh(true).catch(() =>
+                      notify("Still offline. Try again."),
+                    )
+                  }
+                >
+                  Retry sync
+                </button>
+              </p>
+            )}
             {page === "home" ? (
               <Dashboard />
             ) : page === "analytics" ? (

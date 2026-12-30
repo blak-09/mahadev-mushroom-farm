@@ -256,6 +256,8 @@ export function farmHandlers(
         },
         { isolationLevel: "RepeatableRead", timeout: 30000 },
       );
+    if (!selectors.length && q.has("sync"))
+      return json({ revision: await revision(db), actor: u.id, role: u.role });
     if (q.has("audit")) {
       if (!/^\d{1,10}$/.test(id))
         throw new Denied(400, "Invalid activity reference");

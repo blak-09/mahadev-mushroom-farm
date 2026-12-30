@@ -333,6 +333,11 @@ test("accountant can read and save operational rows, cannot administer, read oth
   const { send, writes } = fixture(staff);
   const a = await (await send()).json();
   assert.ok(a.data.sales);
+  assert.deepEqual(await (await send("?sync")).json(), {
+    revision: 0,
+    actor: staff.id,
+    role: staff.role,
+  });
   assert.deepEqual(a.users, []);
   assert.deepEqual(a.logs, []);
   assert.equal((await send("?attachment&id=sample")).status, 200);

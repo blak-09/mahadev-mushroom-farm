@@ -399,6 +399,7 @@ export function Grid() {
   const {
     page: k,
     sheetDirty,
+    refresh,
     day,
     setDay,
     raw,
@@ -569,11 +570,11 @@ export function Grid() {
     }
   }, [state.revision, dirty, busy]);
   useEffect(() => {
-    sheetDirty.current = dirty;
+    sheetDirty.current = dirty || busy;
     return () => {
       sheetDirty.current = false;
     };
-  }, [dirty, sheetDirty]);
+  }, [dirty, busy, sheetDirty]);
   useEffect(() => {
     if (!dirty || busy) return;
     let activeRequest = true;
@@ -591,6 +592,13 @@ export function Grid() {
         { action: "draft", key: draftKey, rows: pending, partial: true },
         true,
       );
+      if (
+        activeRequest &&
+        ok &&
+        !pending.length &&
+        rows.length === list.length + (isDay ? 8 : 4)
+      )
+        mark(false);
       if (activeRequest)
         status(
           ok
@@ -621,7 +629,7 @@ export function Grid() {
   function back(revert = true) {
     const from = revert ? undo : redo,
       to = revert ? redo : undo;
-    if (from.current.length) {
+    if (!busy && from.current.length) {
       sort(null);
       to.current.push(rows);
       set(from.current.pop()!);
@@ -957,6 +965,56 @@ export function Grid() {
     balances = customer
       ? enriched.sales.filter((s) => s.party === customer.name)
       : [];
+  const canRemove = (r?: Row) =>
+    !!r && !busy && !locked && !lockedRow(r) && !baseline.get(r.id)?.approval;
+  async function removeRow(index: number) {
+    const row = rows[index];
+    if (!canRemove(row)) return;
+    const existing = baseline.has(row.id);
+    if (existing && dirty) {
+      explain("Save or discard pending edits before deleting a posted row.");
+      return;
+    }
+    if (!existing) {
+      if (!filled(row) || !confirm("Clear unsaved row " + (index + 3) + "?"))
+        return;
+      update(rows.map((r, n) => (n === index ? blank() : r)));
+      return;
+    }
+    const info = [
+      names[k],
+      row.date && fmt(row.date),
+      row.party || row.description || row.name || row.item,
+      row.amount && money(row.amount),
+    ]
+      .filter(Boolean)
+      .join(" · ");
+    if (
+      !confirm(
+        "Delete posted row " +
+          (index + 3) +
+          "? " +
+          info +
+          " — This cannot be undone from the sheet.",
+      )
+    )
+      return;
+    loading(true);
+    explain("");
+    const result = await run(
+      { action: "delete", k, id: row.id },
+      false,
+      explain,
+    );
+    if (result) {
+      sort(null);
+      focus([0, 0]);
+      undo.current = [];
+      redo.current = [];
+      status("Deleted · " + info);
+    }
+    loading(false);
+  }
   const title =
     k === "sales"
       ? "Sales Report :- " + fmt(day)
@@ -1021,8 +1079,8 @@ export function Grid() {
       )}
       {problem && (
         <p role="alert" className="save-issue">
-          <strong>Save not confirmed · </strong>
-          {problem} Your edits are excluded from reports until saved.
+          <strong>Sheet notice · </strong>
+          {problem} {dirty ? "Unposted edits are excluded from reports." : ""}
         </p>
       )}
       {k === "sales" && (
@@ -1150,8 +1208,69 @@ export function Grid() {
               onClick={save}
             >
               <Save />
-              Save
+              {busy ? "Working…" : "Save"}
             </button>
+            <button
+              disabled={
+                !canRemove(current) ||
+                (!baseline.has(current?.id) && !filled(current || {}))
+              }
+              onClick={() => removeRow(i)}
+            >
+              <Trash2 />
+              {baseline.has(current?.id)
+                ? "Delete selected row"
+                : "Clear selected row"}
+            </button>
+            {dirty && (
+              <button
+                disabled={busy}
+                onClick={async () => {
+                  if (
+                    !confirm(
+                      "Discard unposted edits on this sheet? Posted records will stay unchanged.",
+                    )
+                  )
+                    return;
+                  loading(true);
+                  const stale =
+                    problem.includes("Another session") ||
+                    problem.includes("Records changed");
+                  const done =
+                    stale ||
+                    previousDraft.length ||
+                    (await run(
+                      {
+                        action: "draft",
+                        key: draftKey,
+                        rows: [],
+                        partial: true,
+                      },
+                      true,
+                      explain,
+                    ));
+                  if (done) {
+                    if (stale)
+                      await refresh().catch(() =>
+                        notify("Retry sync to see the latest records."),
+                      );
+                    mark(false);
+                    explain("");
+                    status(
+                      stale
+                        ? "Local edits discarded · Saved drafts retained"
+                        : "Edits discarded",
+                    );
+                    sort(null);
+                    undo.current = [];
+                    redo.current = [];
+                  }
+                  loading(false);
+                }}
+              >
+                Discard edits
+              </button>
+            )}
           </>
         )}
         <small>
@@ -1820,23 +1939,16 @@ export function Grid() {
                       !lockedRow(r) &&
                       !baseline.get(r.id)?.approval && (
                         <button
-                          title="Delete row"
-                          onClick={async () => {
-                            if (raw[k].some((x) => x.id === r.id)) {
-                              if (
-                                !confirm("Remove this saved record?") ||
-                                !(await run({ action: "delete", k, id: r.id }))
-                              )
-                                return;
-                            }
-                            sort(null);
-                            const a = rows.filter((x) => x.id !== r.id);
-                            set(a);
-                            undo.current = [];
-                            focus([0, 0]);
-                          }}
+                          title={
+                            baseline.has(r.id) ? "Delete row" : "Clear row"
+                          }
+                          disabled={
+                            !canRemove(r) || (!baseline.has(r.id) && !filled(r))
+                          }
+                          onClick={() => removeRow(i)}
                         >
                           <Trash2 />
+                          {baseline.has(r.id) ? "Delete" : "Clear"}
                         </button>
                       )}
                   </td>
