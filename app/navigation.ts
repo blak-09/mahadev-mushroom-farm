@@ -32,7 +32,7 @@ export const titles: Row = {
   outstanding: "Outstanding Payments",
   home: "Dashboard",
   books: "All Workbooks",
-  generate: "Generate Report",
+  generate: "Reports Center",
   history: "Report History",
   settings: "Settings",
   templates: "Report Templates",
@@ -116,6 +116,7 @@ export const groups: [string, any, string[]][] = [
     "Reports",
     ChartNoAxesCombined,
     [
+      "generate",
       "daily",
       "weekly",
       "month",

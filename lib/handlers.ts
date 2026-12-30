@@ -167,10 +167,19 @@ const config = async (t: any) => ({
   ...defaults,
   ...(await t.settings.findUnique({ where: { id: "farm" } }))?.value,
 });
+import {
+  profiles,
+  baseRole,
+  entryData,
+  permittedEntry,
+  profileOf,
+  restrictedProfile,
+} from "./profiles";
+import { csvBytes } from "./report-center";
 const revision = async (t: any) =>
   (
     await t.auditLog.findFirst({
-      where: { action: { notIn: ["excel", "pdf", "backup"] } },
+      where: { action: { notIn: ["excel", "pdf", "csv", "backup", "login"] } },
       orderBy: { id: "desc" },
     })
   )?.id || 0;
@@ -213,7 +222,20 @@ export function farmHandlers(
     const q = new URL(req.url).searchParams,
       id = q.get("id") || "",
       admin = u.role === "Administrator";
+    if (restrictedProfile(u.profile)) {
+      if (q.size) throw new Denied(403, "Restricted workspace");
+      return db.$transaction(
+        async (t) =>
+          json({
+            user: u,
+            revision: await revision(t),
+            entries: entryData(u.profile!, enrich(await read(t))),
+          }),
+        { isolationLevel: "RepeatableRead", timeout: 45000 },
+      );
+    }
     const selectors = [
+      "activity",
       "taxMonth",
       "workforce",
       "health",
@@ -318,6 +340,46 @@ export function farmHandlers(
       );
     if (!selectors.length && q.has("sync"))
       return json({ revision: await revision(db), actor: u.id, role: u.role });
+    if (q.has("activity")) {
+      const cursor = q.get("after"),
+        term = q.get("search")?.trim().slice(0, 80);
+      const after = cursor
+        ? z.coerce.number().int().positive().max(2147483647).parse(cursor)
+        : undefined;
+      const contains = { contains: term, mode: "insensitive" as const };
+      const rows = await db.auditLog.findMany({
+        where: {
+          ...(after ? { id: { lt: after } } : {}),
+          ...(q.has("archives")
+            ? { action: { in: ["backup", "restore"] } }
+            : {}),
+          ...(term
+            ? {
+                OR: [
+                  { target: contains },
+                  { action: contains },
+                  { user: { name: contains } },
+                  ...(/^\d{1,9}$/.test(term) ? [{ id: Number(term) }] : []),
+                ],
+              }
+            : {}),
+        },
+        select: {
+          id: true,
+          createdAt: true,
+          action: true,
+          target: true,
+          user: { select: { name: true } },
+        },
+        orderBy: { id: "desc" },
+        take: 51,
+      });
+      return json({
+        actor: u.id,
+        rows: rows.slice(0, 50),
+        next: rows.length > 50 ? rows[49].id : null,
+      });
+    }
     if (q.has("audit")) {
       if (!/^\d{1,10}$/.test(id))
         throw new Denied(400, "Invalid activity reference");
@@ -445,7 +507,7 @@ export function farmHandlers(
                   target: true,
                   user: { select: { name: true } },
                 },
-                take: 200,
+                take: 6,
                 orderBy: { id: "desc" },
               }),
         }),
@@ -459,12 +521,24 @@ export function farmHandlers(
     const b = await boundedJson(req);
     const { action, k, id } = b,
       admin = u.role === "Administrator";
-    authorize(u, action);
+    const scoped = restrictedProfile(u.profile);
+    if (scoped) {
+      if (
+        action !== "save" ||
+        typeof k !== "string" ||
+        !Array.isArray(b.rows) ||
+        b.rows.length !== 1 ||
+        !permittedEntry(u.profile!, k, b.rows[0]) ||
+        b.draftKey
+      )
+        throw new Denied(403, "Restricted entry");
+    } else authorize(u, action);
     if (action === "restore" && !localRestore())
       throw new Denied(403, "Hosted restore requires offline review");
     if (
       ![
         "pdf",
+        "csv",
         "excel",
         "draft",
         "purchase",
@@ -496,6 +570,7 @@ export function farmHandlers(
     )
       throw new Denied(400, "Unknown operation");
     if (
+      !scoped &&
       u.role === "Viewer" &&
       (!id || typeof id !== "string" || b.book || b.collection)
     )
@@ -506,7 +581,16 @@ export function farmHandlers(
     )
       throw new Denied(403, "Private draft");
     const c = await config(db);
-    if (action === "pdf" || action === "excel") {
+    if (action === "pdf" || action === "excel" || action === "csv") {
+      if (
+        action === "csv" &&
+        (id ||
+          b.book ||
+          b.invoice ||
+          b.collection ||
+          Object.hasOwn(statementNames, k))
+      )
+        throw new Denied(400, "Choose a register");
       const audit = async (title: string) => {
         await db.auditLog.create({
           data: { userId: u.id, action, target: title },
@@ -582,6 +666,16 @@ export function farmHandlers(
       const base =
         "MAHADEV_MUSHROOM_FARM_" +
         (tab ? names[tab.key] + "_" + fmt(tab.from) : "Workbook");
+      if (action === "csv") {
+        check(tab?.cols.length, "Select a report");
+        const response = download(
+          csvBytes(tab),
+          base + ".csv",
+          "text/csv; charset=utf-8",
+        );
+        await audit(tab.title);
+        return response;
+      }
       if (action === "pdf") {
         check(tab?.cols.length, "Select a report");
         const out = await pdf(tab, style);
@@ -648,6 +742,15 @@ export function farmHandlers(
           });
           if (!actor?.active || actor.role !== u.role)
             throw new Denied(403, "Account access changed");
+          if (
+            u.profile &&
+            profileOf(
+              actor.role,
+              (await t.settings.findUnique({ where: { id: "access:" + u.id } }))
+                ?.value,
+            ) !== u.profile
+          )
+            throw new Denied(403, "Access changed");
           if (
             !["book", "attachment"].includes(action) &&
             (await revision(t)) !== b.revision
@@ -834,6 +937,18 @@ export function farmHandlers(
               );
               seen.add(input.id);
               const old = byId.get(input.id);
+              if (
+                scoped &&
+                (old ||
+                  (k === "payments" &&
+                    !d.sales.some(
+                      (s) =>
+                        s.id === input.invoice &&
+                        !s.returnOf &&
+                        !d.expenses.some((e) => e.id === s.id),
+                    )))
+              )
+                throw new Denied(403, "New authorized entries only");
               if (old && invoice) await guardDocument(t, k, old.id);
               check(
                 !old?.counted &&
@@ -1097,24 +1212,58 @@ export function farmHandlers(
               update: { value },
             });
           } else if (action === "user") {
-            const role = z
-              .enum(["Administrator", "Accountant", "Viewer"])
-              .parse(b.role);
+            const profile = z.enum(profiles).parse(b.role),
+              role = baseRole(profile);
+            let accountId = id;
             if (id) {
               check(id !== u.id, "Cannot disable own account");
+              const prior = await t.user.findUniqueOrThrow({
+                where: { id },
+                select: { name: true, role: true, active: true },
+              });
+              before = {
+                ...prior,
+                role: profileOf(
+                  prior.role,
+                  (
+                    await t.settings.findUnique({
+                      where: { id: "access:" + id },
+                    })
+                  )?.value,
+                ),
+              };
               await t.user.update({
                 where: { id },
                 data: { active: z.boolean().parse(b.active), role },
               });
-            } else
-              await t.user.create({
-                data: {
-                  name: z.string().trim().min(1).max(60).parse(b.name),
-                  role,
-                  hash: hash(z.string().min(12).max(128).parse(b.password)),
-                },
+            } else {
+              accountId = (
+                await t.user.create({
+                  select: { id: true },
+                  data: {
+                    name: z.string().trim().min(1).max(60).parse(b.name),
+                    role,
+                    hash: hash(z.string().min(12).max(128).parse(b.password)),
+                  },
+                })
+              ).id;
+            }
+            const key = "access:" + accountId;
+            if (profile === role)
+              await t.settings.deleteMany({ where: { id: key } });
+            else
+              await t.settings.upsert({
+                where: { id: key },
+                create: { id: key, value: profile },
+                update: { value: profile },
               });
-            target = b.name;
+            target = before?.name ?? b.name.trim();
+            after = {
+              id: accountId,
+              name: target,
+              role: profile,
+              active: id ? b.active : true,
+            };
           } else if (action === "attachment") {
             result = await attach(t, b.file, u.name);
           } else if (action === "restore") {

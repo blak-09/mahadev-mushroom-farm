@@ -94,6 +94,8 @@ export type TaxRecord = z.infer<typeof invoiceSchema> & {
   company: string;
 };
 export type Management = {
+  pendingPay?: number;
+  bank?: { to: string; at: string; count: number };
   assets: Asset[];
   budgets: Budget[];
   taxes: TaxRecord[];

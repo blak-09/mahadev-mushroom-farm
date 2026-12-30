@@ -1,6 +1,6 @@
 // Invoked only under the temporary cluster harness, with throwaway credentials.
 const assert = require("node:assert/strict");
-module.exports = async function testGrid(origin, name, password) {
+module.exports = async function testGrid(origin, name, password, profile) {
   assert.equal(origin, "http://127.0.0.1:3000");
   assert.equal(process.env.FARM_LOCAL, "1");
   const browser = await require("playwright-core").chromium.launch({
@@ -41,6 +41,26 @@ module.exports = async function testGrid(origin, name, password) {
     await page.locator("input[name=name]").fill(name);
     await page.locator("input[name=password]").fill(password);
     await click("Sign in");
+    if (profile) {
+      step = profile + " restricted desk";
+      await page.setViewportSize({ width: 390, height: 844 });
+      await page.getByText(/New entries only/).waitFor({ timeout: 10000 });
+      assert.equal(await page.locator("nav").count(), 0);
+      page.on("dialog", (dialog) => dialog.accept());
+      await click(profile === "Sales Staff" ? "Customers" : "Room Management");
+      const label = "Mobile " + profile;
+      await page.locator('form input[name="name"]').fill(label);
+      if (profile === "Production Manager")
+        await page.locator("select[name=status]").selectOption("Available");
+      await click("Save entry");
+      await page
+        .locator("tbody")
+        .getByText(label, { exact: true })
+        .first()
+        .waitFor({ timeout: 10000 });
+      console.log(profile + " mobile form verified.");
+      return;
+    }
     step = "workspace";
     await page.locator("nav").waitFor();
     step = "employee";
@@ -522,6 +542,72 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Three statement PDFs and spreadsheets, saved bank reconciliation, period lock and reopening verified.",
     );
+    step = "Reports Center";
+    await click("Reports");
+    await click("Reports Center");
+    await page.getByLabel("Report group").selectOption("Spending");
+    await page.getByLabel("Search reports").fill("purchase");
+    await page
+      .locator("table.official.purchases")
+      .getByText("BROWSER-1", { exact: true })
+      .first()
+      .waitFor({ timeout: 12000 });
+    for (const label of ["Excel", "Download PDF", "CSV"]) {
+      const [file] = await Promise.all([
+        page.waitForEvent("download", { timeout: 15000 }),
+        click(label),
+      ]);
+      const chunks = [];
+      for await (const c of await file.createReadStream()) chunks.push(c);
+      const bytes = Buffer.concat(chunks);
+      if (label === "Excel") {
+        const wb = new (require("exceljs").Workbook)();
+        await wb.xlsx.load(bytes);
+        assert.equal(wb.worksheets[0].name, "Purchases");
+        assert(
+          wb.worksheets[0]
+            .getSheetValues()
+            .some((row) => row?.includes("BROWSER-1")),
+        );
+      } else if (label === "CSV") {
+        assert(bytes.toString().includes("BROWSER-1"));
+      } else assert.equal(bytes.subarray(0, 4).toString(), "%PDF");
+    }
+    await page.getByLabel("Search reports").fill("unmatched-query");
+    await page.getByText(/No reports match/).waitFor();
+    assert.equal(
+      await page
+        .getByRole("button", { name: "Download PDF", exact: true })
+        .count(),
+      0,
+    );
+    await click("Clear search");
+    await page.getByLabel("Search reports").fill("monthly sales");
+    await page.locator("table.official.monthly").waitFor();
+    console.log(
+      "Reports Center search, grouping, empty selection and purchase PDF, CSV and Excel verified.",
+    );
+    step = "Notifications and history";
+    await page.locator("button.bell").click();
+    await click("Mark shown as read");
+    await page
+      .getByText("0 unread", { exact: true })
+      .waitFor({ timeout: 5000 });
+    await page.getByLabel("Notification status").selectOption("History");
+    await page.reload();
+    await page.locator("button.bell").click();
+    await page
+      .getByText("0 unread", { exact: true })
+      .waitFor({ timeout: 8000 });
+    await click("Administration");
+    await click("Activity Logs");
+    await page.getByLabel("Search activity").fill("login");
+    await page
+      .locator("summary")
+      .filter({ hasText: "Farm workspace" })
+      .first()
+      .waitFor({ timeout: 6000 });
+    console.log("Notification status and audit search verified.");
     await click("Daily Expenses");
     await page.locator("table.expenses").waitFor();
     step = "historical expense draft";

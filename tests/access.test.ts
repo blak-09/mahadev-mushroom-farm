@@ -108,6 +108,40 @@ function fixture(who: Actor | null) {
   }
   return { send, writes, fake };
 }
+test("restricted profiles cannot fetch published reports or escape through other selectors", async () => {
+  for (const profile of ["Production Manager", "Sales Staff"] as const) {
+    const { send, writes } = fixture({ ...viewer, profile });
+    const snapshot = await (await send()).json();
+    assert.ok(snapshot.entries && !snapshot.data && !snapshot.history);
+    for (const q of [
+      "?activity",
+      "?audit&id=1",
+      "?backup",
+      "?ledger",
+      "?page=history",
+      "?sync",
+      "?book",
+      "?workforce=2026-12",
+    ])
+      assert.equal((await send(q)).status, 403);
+    for (const body of [
+      { action: "excel", id: "approved" },
+      { action: "csv", k: "sales" },
+      { action: "user" },
+      { action: "delete" },
+      { action: "save", k: "accounts", rows: [{}] },
+    ])
+      assert.equal((await send("", body)).status, 403);
+    assert.deepEqual(writes, []);
+  }
+});
+test("audit search and backup history require administration", async () => {
+  for (const who of [viewer, staff])
+    assert.equal((await fixture(who).send("?activity&archives")).status, 403);
+  const { send } = fixture(admin);
+  assert.equal((await send("?activity&after=-1")).status, 400);
+  assert.equal((await send("?activity&search=login")).status, 200);
+});
 test("employee and attendance data require administrator access and current revision", async () => {
   for (const who of [null, staff, viewer]) {
     const { send, writes } = fixture(who);

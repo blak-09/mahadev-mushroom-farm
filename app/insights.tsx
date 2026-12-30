@@ -113,6 +113,7 @@ function Plot({
     <div className="empty graph">No activity in this period</div>
   );
 }
+import { budgetResult, type Budget } from "../lib/management";
 export function Analytics() {
   const { f, raw, go, download, state } = useFarm();
   const sales = raw.sales.filter((r) => r.date >= f.from && r.date <= f.to);
@@ -332,6 +333,45 @@ export function Analytics() {
             </section>
             <section className="panel">
               <h3>Expense budget comparison</h3>
+              {state.management?.budgets
+                .filter((b: Budget) => b.from <= f.to && b.to >= f.from)
+                .map((b: Budget) => {
+                  const result = budgetResult(
+                    b,
+                    raw.expenses,
+                    state.management.pay,
+                  );
+                  return (
+                    <button
+                      className="list"
+                      key={JSON.stringify([
+                        b.from,
+                        b.span,
+                        b.department,
+                        b.category,
+                      ])}
+                      onClick={() => go("budgets")}
+                    >
+                      <span>
+                        {[b.department, b.category].filter(Boolean).join(" · ")}
+                        <br />
+                        <small>
+                          Full budget period · {b.from} – {b.to}
+                        </small>
+                      </span>
+                      <span>
+                        {money(result.actual)} of {money(b.planned)}
+                        <br />
+                        <b>
+                          {result.over ? "Over budget" : "Remaining"} ·{" "}
+                          {money(
+                            result.over ? result.variance : result.remaining,
+                          )}
+                        </b>
+                      </span>
+                    </button>
+                  );
+                })}
               <label>
                 Period budget (INR)
                 <input

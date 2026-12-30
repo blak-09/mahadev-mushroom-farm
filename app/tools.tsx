@@ -1,9 +1,11 @@
 import { readSheet } from "../lib/read-sheet";
+import { profiles } from "../lib/profiles";
+import { findReports, reportGroups } from "../lib/report-center";
 import { Masters } from "./masters";
 import { masters, values, norm } from "../lib/masters";
 import { isExpenseSheet, templateRow } from "../lib/expense-sheet";
 import { choices } from "../lib/farm";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, useMemo } from "react";
 import {
   Plus,
   Download,
@@ -291,8 +293,10 @@ function Editor({ book, close }: { book: any; close: () => void }) {
   );
 }
 export function Generator() {
-  const { page, d, f, download, preview, c } = useFarm();
-  const [key, choose] = useState(
+  const { page, d, f, download, preview, c, go } = useFarm();
+  const [query, search] = useState("");
+  const [group, filter] = useState("");
+  const [selected, choose] = useState(
       page === "month" ? "monthly" : page === "year" ? "annual" : "sales",
     ),
     [settings, set] = useState<Row>({
@@ -301,55 +305,130 @@ export function Generator() {
       signature: c.signature,
       summary: "Yes",
     });
-  const table = report(d, key, f);
+  const matches = findReports(group, query);
+  const key = matches.some((m) => m.key === selected)
+    ? selected
+    : matches[0]?.key;
+  const table = useMemo(() => (key ? report(d, key, f) : null), [d, key, f]);
   return (
     <div className="panel">
-      <div className="actions bar">
-        <select
-          value={key}
-          aria-label="Report type"
-          onChange={(e) => choose(e.target.value)}
-        >
-          {Object.entries(names).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-        {Object.entries({
-          paper: ["A4", "A3", "LETTER"],
-          orientation: ["Landscape", "Portrait"],
-          signature: ["Yes", "No"],
-          summary: ["Yes", "No"],
-        }).map(([x, a]) => (
-          <label key={x}>
-            {x}
+      {page === "generate" && (
+        <>
+          <div className="heading">
+            <div className="actions">
+              <input
+                type="search"
+                aria-label="Search reports"
+                placeholder="Search reports…"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+              <select
+                aria-label="Report group"
+                value={group}
+                onChange={(e) => filter(e.target.value)}
+              >
+                <option value="">All report groups</option>
+                {Object.keys(reportGroups).map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+              <small role="status">
+                {matches.length} {matches.length === 1 ? "report" : "reports"}
+              </small>
+              {(group || query) && (
+                <button
+                  onClick={() => {
+                    filter("");
+                    search("");
+                  }}
+                >
+                  Clear search
+                </button>
+              )}
+            </div>
+            <button onClick={() => go("history")}>
+              <History />
+              Report history
+            </button>
+          </div>
+          <div className="actions bar">
+            <strong>Posted statements</strong>
+            <button onClick={() => go("earnings")}>Profit &amp; Loss</button>
+            <button onClick={() => go("balanceSheet")}>Balance Sheet</button>
+            <button onClick={() => go("cashFlow")}>Cash Flow</button>
+          </div>
+        </>
+      )}
+      {!table ? (
+        <p>
+          No reports match your search. Try another term or clear the filters.
+        </p>
+      ) : (
+        <>
+          <div className="actions bar">
             <select
-              value={settings[x]}
-              onChange={(e) => set({ ...settings, [x]: e.target.value })}
+              value={key}
+              aria-label="Report type"
+              onChange={(e) => choose(e.target.value)}
             >
-              {a.map((y) => (
-                <option key={y}>{y}</option>
-              ))}
+              {Object.keys(reportGroups).map((label) => {
+                const items = matches.filter((m) => m.group === label);
+                return items.length ? (
+                  <optgroup key={label} label={label}>
+                    {items.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null;
+              })}
             </select>
-          </label>
-        ))}
-      </div>
-      <Filters detail />
-      <div className="actions bar">
-        <button onClick={() => download(key)}>
-          <Download />
-          Excel
-        </button>
-        <button onClick={() => download(key, { ...settings, directPDF: true })}>
-          <Download /> Download PDF
-        </button>
-        <button className="primary" onClick={() => preview(key, settings)}>
-          <FileText />
-          Preview PDF
-        </button>
-      </div>
-      <DataTable t={table} />
+            {Object.entries({
+              paper: ["A4", "A3", "LETTER"],
+              orientation: ["Landscape", "Portrait"],
+              signature: ["Yes", "No"],
+              summary: ["Yes", "No"],
+            }).map(([x, a]) => (
+              <label key={x}>
+                {x}
+                <select
+                  value={settings[x]}
+                  onChange={(e) => set({ ...settings, [x]: e.target.value })}
+                >
+                  {a.map((y) => (
+                    <option key={y}>{y}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          <Filters detail />
+          <div className="actions bar">
+            <button onClick={() => download(key, { action: "csv" })}>
+              CSV
+            </button>
+            <button onClick={() => preview(key, settings)}>
+              Print via PDF
+            </button>
+            <button onClick={() => download(key)}>
+              <Download />
+              Excel
+            </button>
+            <button
+              onClick={() => download(key, { ...settings, directPDF: true })}
+            >
+              <Download /> Download PDF
+            </button>
+            <button className="primary" onClick={() => preview(key, settings)}>
+              <FileText />
+              Preview PDF
+            </button>
+          </div>
+          <DataTable t={table} />
+        </>
+      )}
     </div>
   );
 }
@@ -374,7 +453,124 @@ function AuditDetails({ id }: { id: number }) {
     </button>
   );
 }
+function Activity({
+  archives = false,
+  version = 0,
+}: {
+  archives?: boolean;
+  version?: number;
+}) {
+  const { state } = useFarm();
+  const [term, search] = useState(""),
+    [cursor, move] = useState<number[]>([]),
+    [result, show] = useState<any>(),
+    [error, fail] = useState(false);
+  const after = cursor.at(-1) || 0;
+  useEffect(() => {
+    const control = new AbortController();
+    const timeout = setTimeout(
+      async () => {
+        try {
+          const params = new URLSearchParams({ activity: "", search: term });
+          if (archives) params.set("archives", "");
+          if (after) params.set("after", String(after));
+          const response = await fetch("/api/farm?" + params, {
+            cache: "no-store",
+            signal: control.signal,
+          });
+          if (!response.ok) throw Error();
+          const page = await response.json();
+          if (page.actor !== state.user.id) throw Error();
+          if (!control.signal.aborted) {
+            show(page);
+            fail(false);
+          }
+        } catch {
+          if (!control.signal.aborted) fail(true);
+        }
+      },
+      term ? 250 : 0,
+    );
+    return () => {
+      clearTimeout(timeout);
+      control.abort();
+    };
+  }, [term, archives, after, state.user.id, state.revision, version]);
+  return (
+    <section className="panel">
+      <h3>{archives ? "Backup and restore history" : "Activity history"}</h3>
+      {archives && (
+        <p>
+          Completed server exports and restores only. Verify downloaded files
+          separately. Scheduled database snapshots are managed outside the app.
+        </p>
+      )}
+      <input
+        type="search"
+        aria-label="Search activity"
+        placeholder="User, action, target or event ID"
+        value={term}
+        maxLength={80}
+        onChange={(e) => {
+          search(e.target.value);
+          move([]);
+          show(null);
+        }}
+      />
+      {error ? (
+        <p role="alert">Could not load activity.</p>
+      ) : !result ? (
+        <p>Loading activity…</p>
+      ) : !result.rows.length ? (
+        <p>No matching activity.</p>
+      ) : (
+        result.rows.map((l: any) => (
+          <details key={l.id}>
+            <summary>
+              #{l.id} · {time(l.createdAt)} · {l.user.name} · {l.action} ·{" "}
+              {l.target}
+            </summary>
+            <AuditDetails id={l.id} />
+            {["import", "book"].includes(l.action) &&
+              l.target.includes(" · ") && (
+                <a
+                  href={
+                    "/api/farm?attachment&id=" +
+                    encodeURIComponent(l.target.split(" · ")[1])
+                  }
+                >
+                  Original file
+                </a>
+              )}
+          </details>
+        ))
+      )}
+      <div className="actions bar">
+        <button
+          disabled={!cursor.length}
+          onClick={() => {
+            show(null);
+            move(cursor.slice(0, -1));
+          }}
+        >
+          Newer
+        </button>
+        <button
+          disabled={!result?.next || error}
+          onClick={() => {
+            move([...cursor, result.next]);
+            show(null);
+          }}
+        >
+          Older
+        </button>
+      </div>
+    </section>
+  );
+}
 export function Admin() {
+  const [version, bump] = useState(0),
+    [backing, setBacking] = useState(false);
   const { page, state, run, admin, preview, download, c, notify } = useFarm();
   const [config, set] = useState<Row>(c);
   if (page === "history")
@@ -402,31 +598,21 @@ export function Admin() {
         ))}
       </section>
     );
-  if (page === "logs")
-    return (
-      <div className="panel">
-        {state.logs.length === 0 && "No activity yet."}
-        {state.logs.map((l: any) => (
-          <details key={l.id}>
-            <summary>
-              {time(l.createdAt)} · {l.user.name} · {l.action} · {l.target}
-            </summary>
-            <AuditDetails id={l.id} />
-            {(l.action === "import" ||
-              (l.action === "book" && l.target.includes(" · "))) && (
-              <a href={"/api/farm?attachment&id=" + l.target.split(" · ")[1]}>
-                Original file
-              </a>
-            )}
-          </details>
-        ))}
-      </div>
-    );
+  if (page === "logs" && admin) return <Activity key="logs" />;
   if (!admin) return null;
   if (page === "backup")
     return (
       <section className="panel">
         <h3>Farm records and workbooks</h3>
+        <strong>
+          {state.backupReady
+            ? "Encrypted export available"
+            : "Encrypted export unavailable"}{" "}
+          ·{" "}
+          {state.webRestore && state.backupReady
+            ? "Local restore enabled"
+            : "Web restore disabled"}
+        </strong>
         <p>
           Store backups privately. Restore replaces farm data, reports and
           attachments. Accounts and audit history stay on this installation.
@@ -439,8 +625,9 @@ export function Admin() {
         <div className="actions bar">
           <button
             className="primary"
-            disabled={!state.backupReady}
+            disabled={!state.backupReady || backing}
             onClick={async () => {
+              setBacking(true);
               try {
                 const r = await fetch("/api/farm?backup", {
                   cache: "no-store",
@@ -448,9 +635,15 @@ export function Admin() {
                 if (!r.ok) throw Error(await r.json());
                 const url = URL.createObjectURL(await r.blob());
                 saveUrl(url, "Mahadev-" + today() + ".json");
+                bump((v) => v + 1);
+                notify(
+                  "Encrypted archive generated. Check Downloads and store it privately.",
+                );
                 setTimeout(() => URL.revokeObjectURL(url), 5000);
               } catch (e: any) {
                 notify(e.message);
+              } finally {
+                setBacking(false);
               }
             }}
           >
@@ -483,9 +676,10 @@ export function Admin() {
             </label>
           )}
         </div>
+        <Activity archives version={version} />
       </section>
     );
-  const roles = ["Administrator", "Accountant", "Viewer"];
+  const roles = profiles;
   if (page === "users")
     return (
       <div className="panel">
@@ -511,7 +705,7 @@ export function Admin() {
             minLength={12}
             placeholder="12+ character password"
           />
-          <select name="role">
+          <select name="role" defaultValue="Viewer">
             {roles.map((x) => (
               <option key={x}>{x}</option>
             ))}
@@ -525,9 +719,18 @@ export function Admin() {
               <>
                 <select
                   value={u.role}
-                  onChange={(e) =>
-                    run({ ...u, action: "user", role: e.target.value })
-                  }
+                  onChange={(e) => {
+                    if (
+                      confirm(
+                        "Change " +
+                          u.name +
+                          " to " +
+                          e.target.value +
+                          "? This ends their current session.",
+                      )
+                    )
+                      run({ ...u, action: "user", role: e.target.value });
+                  }}
                 >
                   {roles.map((x) => (
                     <option key={x}>{x}</option>

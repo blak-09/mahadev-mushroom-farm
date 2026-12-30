@@ -1,6 +1,8 @@
 "use client";
 import { useEffect, useRef, useState } from "react";
 import { completePages } from "./load-pages";
+import { EntryDesk } from "./entry-desk";
+import { restrictedProfile } from "../lib/profiles";
 import { signOut } from "next-auth/react";
 import {
   LayoutDashboard,
@@ -27,25 +29,12 @@ import {
   ArrowRight,
   Table2,
 } from "lucide-react";
-import {
-  Row,
-  names,
-  models,
-  range,
-  fmt,
-  today,
-  shift,
-  enrich,
-  inventory,
-  sum,
-  known,
-} from "../lib/farm";
-import { metrics } from "../lib/reports";
+import { Row, names, models, range, fmt, today } from "../lib/farm";
+import { Inbox, useInbox } from "./inbox";
 import { Context, post, saveUrl, useFarm } from "./context";
 import { Accounting } from "./accounting";
 import { WorkforcePanel } from "./workforce";
 import { ManagementPanel } from "./management";
-import { managementAlerts } from "../lib/management";
 import { Transactions } from "./transactions";
 import Outstanding from "./outstanding";
 import { Analytics, Health } from "./insights";
@@ -217,6 +206,7 @@ export default function Workspace() {
     [file, show] = useState<any>(),
     [busy, loading] = useState(false);
   const [loadError, setLoadError] = useState(false);
+  const inbox = useInbox(state, f.to);
   const sheetDirty = useRef(false);
   const rev = useRef(0);
   const sequence = useRef(0);
@@ -256,7 +246,9 @@ export default function Workspace() {
       if (ticket !== sequence.current) return;
       if (
         state &&
-        (a.user.id !== state.user.id || a.user.role !== state.user.role)
+        (a.user.id !== state.user.id ||
+          a.user.role !== state.user.role ||
+          a.user.profile !== state.user.profile)
       ) {
         location.reload();
         return;
@@ -451,6 +443,7 @@ export default function Workspace() {
       }
       return a;
     } catch (e: any) {
+      if (state?.data) inbox.failed(page, e.message);
       onFailure?.(e.message);
       notify(e.message);
       return null;
@@ -506,6 +499,16 @@ export default function Workspace() {
         )}
       </div>
     );
+  if (restrictedProfile(state.user.profile))
+    return (
+      <EntryDesk
+        key={state.user.id}
+        state={state}
+        run={run}
+        refresh={refresh}
+        message={message}
+      />
+    );
   if (state.user.role === "Viewer")
     return (
       <main className="mx-auto max-w-4xl p-6">
@@ -554,52 +557,7 @@ export default function Workspace() {
   const { user, config: c, data: raw } = state,
     admin = user.role === "Administrator",
     edit = user.role !== "Viewer",
-    d = enrich(raw, f.to),
-    all = enrich(raw),
-    m = metrics(all);
-  const alerts: string[][] = [];
-  if (admin && state.management)
-    alerts.push(...managementAlerts(state.management, raw));
-  for (const r of [...all.sales, ...all.expenses])
-    if (+r.pending > 0)
-      alerts.push([
-        r.state +
-          " · " +
-          (r.party || r.vendor || r.category) +
-          " · ₹" +
-          r.pending,
-        "payments",
-      ]);
-  for (const r of inventory(enrich(raw, today()))) {
-    if (r.expiry && r.expiry <= shift(today(), 3))
-      alerts.push([
-        (r.expiry < today() ? "Expired" : "Expiring soon") +
-          " · " +
-          r.item +
-          " · " +
-          fmt(r.expiry),
-        "inventory",
-      ]);
-    if (known(r.balance) && +r.balance <= +c.low)
-      alerts.push([
-        "Low inventory · " + r.item + " " + r.balance + " " + r.unit,
-        "inventory",
-      ]);
-  }
-  if (+m.wasteRate > +c.high)
-    alerts.push(["Wastage exceeds " + c.high + "%", "wastage"]);
-  for (const r of all.sales)
-    if (!all.harvest.some((h) => h.date === r.date && h.batch === r.batch))
-      alerts.push([
-        "No harvest recorded · " + r.batch + " · " + fmt(r.date),
-        "harvest",
-      ]);
-  for (const k of ["sales", "expenses", "harvest"])
-    if (
-      all[k].some((x) => x.date === today()) &&
-      !state.history.some((h: any) => h.lockKey === k + ":" + today())
-    )
-      alerts.push(["Posted today · Not finalized · " + names[k], k]);
+    d = inbox.d;
   const options = Object.keys(titles)
     .filter((x) => !["receivables", "payables"].includes(x))
     .filter(
@@ -620,22 +578,24 @@ export default function Workspace() {
           "logs",
         ].includes(k),
     );
-  const matches = [
-    ...options.map((k) => [titles[k], k]),
-    ...Object.keys(models).flatMap((k) =>
-      raw[k].map((r: Row) => [
-        names[k] +
+  const matches: string[][] = [];
+  if (q) {
+    const needle = q.toLowerCase();
+    for (const k of options)
+      if (titles[k].toLowerCase().includes(needle) && matches.length < 10)
+        matches.push([titles[k], k]);
+    outer: for (const k of Object.keys(models))
+      for (const r of raw[k]) {
+        if (matches.length >= 10) break outer;
+        const s =
+          names[k] +
           " · " +
           (r.name || r.party || r.vendor || r.item || r.reference || r.id) +
           " " +
-          fmt(r.date),
-        k,
-        r.date,
-      ]),
-    ),
-  ]
-    .filter(([s]) => s.toLowerCase().includes(q.toLowerCase()))
-    .slice(0, 10);
+          fmt(r.date);
+        if (s.toLowerCase().includes(needle)) matches.push([s, k, r.date]);
+      }
+  }
   return (
     <Context.Provider
       value={{
@@ -736,7 +696,7 @@ export default function Workspace() {
             <b>{user.name[0].toUpperCase()}</b>
             <div>
               {user.name}
-              <small>{user.role}</small>
+              <small>{user.profile || user.role}</small>
             </div>
             <button title="Sign out" onClick={() => signOut()}>
               <LogOut />
@@ -808,7 +768,7 @@ export default function Workspace() {
               onClick={() => go("alerts")}
             >
               <Bell />
-              {alerts.length > 0 && <i />}
+              {inbox.unread > 0 && <i />}
             </button>
           </header>
           <article>
@@ -885,16 +845,7 @@ export default function Workspace() {
             ) : page === "import" ? (
               <ImportSheet />
             ) : page === "alerts" ? (
-              <div className="panel">
-                {alerts.length
-                  ? alerts.map(([s, k], i) => (
-                      <button className="list" key={i} onClick={() => go(k)}>
-                        {s}
-                        <ArrowRight />
-                      </button>
-                    ))
-                  : "No active alerts"}
-              </div>
+              <Inbox box={inbox} />
             ) : [
                 "daily",
                 "weekly",

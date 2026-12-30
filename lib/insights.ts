@@ -80,13 +80,13 @@ export function insights(
   const estimated = net(net(gross, spending), net("0", income));
   const harvested = d.harvest.filter(within),
     accepted = sum(harvested, "net", true);
-  const targets = d.batches.filter((b) =>
-    harvested.some((h) => h.batch === b.name),
-  );
+  const harvestedNames = new Set(harvested.map((h) => h.batch));
+  const targets = d.batches.filter((b) => harvestedNames.has(b.name));
+  const targetNames = new Set(targets.map((b) => b.name));
   const yieldPct = targets.length
     ? pct(
         sum(
-          d.harvest.filter((h) => targets.some((b) => b.name === h.batch)),
+          d.harvest.filter((h) => targetNames.has(h.batch)),
           "net",
           true,
         ),

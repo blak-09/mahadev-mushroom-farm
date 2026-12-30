@@ -250,6 +250,13 @@ module.exports = async function checkLogin(db) {
     assert.equal((await period("")).status,200);
     assert.equal((await postFarm({action:"delete",k:"expenses",id:protectedRow.id})).status,200);
     console.log("PostgreSQL period lock denied redating, deletion, import and manual posting. Reopening verified.");
+    const roles=["Sales Staff","Production Manager","Owner"];
+    for(const role of roles)
+      assert.equal((await postFarm({action:"user",role,name:"Synthetic "+role,password})).status,200);
+    const activity=await (await request("/api/farm?activity&search=user")).json();
+    assert.ok(activity.rows.some(r=>r.target==="Synthetic Sales Staff"));
+    assert.ok(!JSON.stringify(activity).includes(password));
+    assert.equal((await request("/api/farm?activity&archives")).status,200);
     await auth("signout");
     assert.equal((await request("/api/farm?ledger&revision=0")).status,401);
     assert.equal((await records()).status, 401);
@@ -258,6 +265,25 @@ module.exports = async function checkLogin(db) {
     console.log(
       "Admin session 200, workspace rendered, room saved and read, signed-out GET and POST 401.",
     );
+    for(const role of roles){
+      await auth("callback/credentials",{name:"Synthetic "+role,password});
+      const scoped=await readState();
+      assert.equal(scoped.user.profile,role);
+      if(role==="Owner")assert.ok(scoped.users.some(u=>u.role==="Production Manager"));
+      else{
+        if(process.env.FARM_GRID_TEST==="1")await require("./erp-browser.cjs")(origin,"Synthetic "+role,password,role);
+        assert.ok(!scoped.data&&!scoped.entries.expenses&&!scoped.management&&!scoped.logs);
+        for(const path of ["?activity","?backup","?page=history","?ledger","?audit&id=1"])
+          assert.equal((await request("/api/farm"+path)).status,403);
+        const k=role==="Sales Staff"?"customers":"rooms";
+        const row={id:randomUUID(),name:"Synthetic "+role,...(k==="rooms"?{status:"Available"}:{})};
+        assert.equal((await postFarm({action:"save",k,rows:[row]})).status,200);
+        assert.equal((await postFarm({action:"save",k,rows:[row]})).status,403);
+        assert.equal((await postFarm({action:"save",k:"expenses",rows:[row]})).status,403);
+      }
+      await auth("signout");
+    }
+    console.log("Scoped staff saves, restricted data denial, owner access and login audit verified.");
     if (limited) {
       await auth("callback/credentials", { name: staff.name.toUpperCase(), password: staff.pass });
       const state = await (await records()).json();

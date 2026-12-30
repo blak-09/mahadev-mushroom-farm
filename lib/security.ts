@@ -11,6 +11,7 @@ export function netlifyHost(env: NodeJS.ProcessEnv = process.env) {
   );
 }
 export type Actor = {
+  profile?: import("./profiles").Profile;
   id: string;
   name: string;
   role: "Administrator" | "Accountant" | "Viewer";
@@ -135,6 +136,7 @@ export function authorize(u: Actor | null, action: string) {
   if (!u) throw new Denied(401, "Sign in");
   const reader = ["overview", "pdf", "excel"];
   const staff = [
+    "csv",
     "ledger",
     "bankMatch",
     "journal",
@@ -150,6 +152,7 @@ export function authorize(u: Actor | null, action: string) {
     "finalize",
   ];
   const restricted = [
+    "activity",
     "workforce",
     "employee",
     "attendance",

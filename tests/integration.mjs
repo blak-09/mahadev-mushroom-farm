@@ -27,6 +27,7 @@ const result = spawnSync(
     "tests/statements.test.ts",
     "tests/workforce.test.ts",
     "tests/management.test.ts",
+    "tests/report-center.test.ts",
     "tests/operations.test.ts",
     "tests/insights.test.ts",
   ],

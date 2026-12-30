@@ -16,13 +16,26 @@ export async function readManagement(t: any): Promise<Management> {
   const m: Management = { assets: [], budgets: [], taxes: [], pay: [] };
   const rows = await t.settings.findMany({
     where: {
-      OR: ["ops:asset:", "ops:budget:", "ops:profile", "hr:pay:"].map(
-        (startsWith) => ({ id: { startsWith } }),
-      ),
+      OR: [
+        "ops:asset:",
+        "ops:budget:",
+        "ops:profile",
+        "hr:pay:",
+        "finance:bank:",
+      ].map((startsWith) => ({ id: { startsWith } })),
     },
     orderBy: { id: "asc" },
   });
   for (const { id, value } of rows) {
+    if (
+      id.startsWith("finance:bank:") &&
+      (!m.bank ||
+        value.to > m.bank.to ||
+        (value.to === m.bank.to && value.at > m.bank.at))
+    )
+      m.bank = { to: value.to, at: value.at, count: value.uncleared.length };
+    if (id.startsWith("hr:pay:") && (!value.approval || +value.pending > 0))
+      m.pendingPay = (m.pendingPay || 0) + 1;
     if (id.startsWith("ops:asset:")) m.assets.push(value);
     if (id.startsWith("ops:budget:")) m.budgets.push(value);
     if (id === "ops:profile") m.profile = value;

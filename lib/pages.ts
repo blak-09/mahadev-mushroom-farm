@@ -1,5 +1,6 @@
 import { detailRegisters, withDetails } from "./details";
 import type { Actor } from "./security";
+import { profileOf, restrictedProfile } from "./profiles";
 import { Denied } from "./security";
 import { models, Row } from "./farm";
 export function normalizeRows(k: string, rows: any[]) {
@@ -29,6 +30,7 @@ export async function page(
 ) {
   const viewer = actor.role === "Viewer";
   if (
+    restrictedProfile(actor.profile) ||
     (viewer && k !== "history") ||
     (k === "users" && actor.role !== "Administrator")
   )
@@ -65,6 +67,15 @@ export async function page(
   } else if (!isRegister) throw new Denied(400, "Invalid register");
   const rows = await t[model].findMany({ ...options, take: count + 1 });
   const page = rows.slice(0, count);
+  if (k === "users") {
+    const assignments = await t.settings.findMany({
+      where: { id: { in: page.map((r: any) => "access:" + r.id) } },
+    });
+    const byKey = new Map(assignments.map((a: any) => [a.id, a.value]));
+    for (const user of page)
+      if (byKey.has("access:" + user.id))
+        user.role = profileOf(user.role, byKey.get("access:" + user.id));
+  }
   return {
     rows: detailRegisters.includes(k)
       ? await withDetails(t, normalizeRows(k, page), k)
