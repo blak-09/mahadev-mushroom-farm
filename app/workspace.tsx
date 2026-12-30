@@ -64,12 +64,18 @@ function calendarMonth(day: string) {
   };
 }
 export function Filters({ detail = false }: { detail?: boolean }) {
-  const { f, setF, raw, c, page, setDay } = useFarm();
+  const { f, setF, raw, c, page, setDay, state } = useFarm();
+  const selectedRange = (key: string) =>
+    range(key, undefined, state.period?.month);
   const showMonths = [
     "monthly",
     "monthlyExpenses",
     "month",
     "analytics",
+    "earnings",
+    "balanceSheet",
+    "cashFlow",
+    "bankReview",
     "generate",
     "home",
   ].includes(page);
@@ -104,7 +110,8 @@ export function Filters({ detail = false }: { detail?: boolean }) {
     "All Dates",
   ];
   const value =
-    opts.find((x) => range(x).join() === [f.from, f.to].join()) || "Custom";
+    opts.find((x) => selectedRange(x).join() === [f.from, f.to].join()) ||
+    "Custom";
   return (
     <div className="actions">
       <div className="selectIcon">
@@ -116,7 +123,7 @@ export function Filters({ detail = false }: { detail?: boolean }) {
             const v = e.target.value;
             toggle(v === "Custom");
             if (v !== "Custom") {
-              const [from, to] = range(v);
+              const [from, to] = selectedRange(v);
               setF({ ...f, from, to });
             }
           }}
@@ -369,6 +376,8 @@ export default function Workspace() {
             year: "This Financial Year",
           } as Row
         )[k],
+        undefined,
+        state.period?.month,
       );
       setF({ from, to });
     }
@@ -840,6 +849,11 @@ export default function Workspace() {
                 "bankLedger",
                 "ledger",
                 "trial",
+                "earnings",
+                "balanceSheet",
+                "cashFlow",
+                "bankReview",
+                "periods",
               ].includes(page) ? (
               <Accounting key={page} />
             ) : ["purchases", "receipts", "payouts"].includes(page) ? (

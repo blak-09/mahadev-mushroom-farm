@@ -230,6 +230,26 @@ module.exports = async function checkLogin(db) {
     assert.equal((await postFarm({action:"reconcile",date,confirm:true})).status,200);
     assert.equal((await journals()).length,entries.length+2);
     console.log("Balanced PostgreSQL journals, duplicate denial, reversal and no-op reconciliation verified.");
+    const closed="2001-03-31", protectedRow={...expense,id:randomUUID(),date:closed,bill:"EARLY"};
+    await saveRow("expenses",protectedRow);
+    const period=through=>postFarm({action:"period",entry:{month:1,through,reason:"Synthetic period test"}});
+    assert.equal((await period(closed)).status,200);
+    const frozen=await readState();
+    assert.deepEqual(frozen.period,{month:1,through:closed});
+    for(const body of [
+      {action:"save",k:"expenses",rows:[{...protectedRow,date:"2001-04-01"}]},
+      {action:"delete",k:"expenses",id:protectedRow.id},
+      {action:"import",k:"expenses",rows:[{...protectedRow,id:randomUUID(),bill:"EARLY2",rate:"8"}]},
+      {action:"journal",entry:{...entry,reference:"LOCKED",date:closed}}
+    ]){
+      const denied=await postFarm(body);
+      assert.equal(denied.status,400);
+      assert.match(await denied.text(),/Period locked/);
+    }
+    assert.equal((await readState()).revision,frozen.revision);
+    assert.equal((await period("")).status,200);
+    assert.equal((await postFarm({action:"delete",k:"expenses",id:protectedRow.id})).status,200);
+    console.log("PostgreSQL period lock denied redating, deletion, import and manual posting. Reopening verified.");
     await auth("signout");
     assert.equal((await request("/api/farm?ledger&revision=0")).status,401);
     assert.equal((await records()).status, 401);

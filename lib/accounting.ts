@@ -18,6 +18,7 @@ export type Account = {
   group: (typeof groups)[number];
   active: boolean;
   parent: string;
+  term?: "Current" | "Non-current";
 };
 export type Line = { code: string; debit: string; credit: string };
 export type Entry = {
@@ -82,10 +83,15 @@ export function changeAccount(b: Books, input: unknown) {
       name: text,
       group: z.enum(groups),
       parent: z.string(),
+      term: z.enum(["Current", "Non-current"]).optional(),
       active: z.boolean(),
     })
     .parse(input);
   check(!isControl(a.code), "System accounts are protected");
+  check(
+    !a.term || ["Assets", "Liabilities"].includes(a.group),
+    "Only assets and liabilities have a term",
+  );
   const existing = b.chart.find((v) => v.code === a.code);
   check(
     !existing ||
@@ -111,8 +117,13 @@ export function changeAccount(b: Books, input: unknown) {
     a.active || !b.chart.some((v) => v.parent === a.code && v.active),
     "Deactivate child accounts first",
   );
-  if (existing) existing.active = a.active;
-  else b.chart.push(a);
+  if (existing) {
+    check(
+      existing.term === a.term,
+      "Account classification cannot be changed after creation",
+    );
+    existing.active = a.active;
+  } else b.chart.push(a);
   return a;
 }
 const date = z

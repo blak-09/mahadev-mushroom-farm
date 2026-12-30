@@ -108,6 +108,42 @@ function fixture(who: Actor | null) {
   }
   return { send, writes, fake };
 }
+test("period, bank and statement endpoints enforce roles and snapshot revisions", async () => {
+  const entry = { month: 1, through: "", reason: "Synthetic fiscal year" };
+  const filter = { from: "2027-01-01", to: "2027-01-31" };
+  const pdf = { action: "pdf", k: "earnings", revision: 0, filter };
+  for (const who of [null, viewer, staff]) {
+    const { send, writes } = fixture(who);
+    assert.equal(
+      (await send("", { action: "period", revision: 0, entry })).status,
+      who ? 403 : 401,
+    );
+    if (who !== staff) {
+      assert.equal(
+        (await send("", { action: "bankMatch", revision: 0, entry })).status,
+        who ? 403 : 401,
+      );
+      assert.equal(
+        (await send("", { ...pdf, id: "approved" })).status,
+        who ? 403 : 401,
+      );
+    }
+    assert.equal(writes.length, 0);
+  }
+  const { send } = fixture(staff);
+  assert.equal((await send("", { ...pdf, revision: 9 })).status, 409);
+  assert.equal(
+    (await send("", { ...pdf, filter: { ...filter, to: "2026-01-01" } }))
+      .status,
+    400,
+  );
+  assert.equal((await send("", pdf)).status, 200);
+  assert.equal(
+    (await fixture(admin).send("", { action: "period", revision: 0, entry }))
+      .status,
+    200,
+  );
+});
 test("new master restrictions also apply to direct writes and import cannot overwrite", async () => {
   const { send, fake, writes } = fixture(staff);
   fake.settings.findUnique = async () => ({

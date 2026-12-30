@@ -136,6 +136,7 @@ export function authorize(u: Actor | null, action: string) {
   const reader = ["overview", "pdf", "excel"];
   const staff = [
     "ledger",
+    "bankMatch",
     "journal",
     "purchase",
     "settle",
@@ -152,6 +153,7 @@ export function authorize(u: Actor | null, action: string) {
     "health",
     "countStock",
     "chart",
+    "period",
     "reverse",
     "reconcile",
     "audit",

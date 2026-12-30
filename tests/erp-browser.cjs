@@ -236,7 +236,7 @@ module.exports = async function testGrid(origin, name, password) {
     await page.getByText("New journal", { exact: true }).click();
     await input("Reference", "BROWSER-JV");
     await input("Narration", "Test opening");
-    await page.locator("form select[required]").first().selectOption("1044");
+    await page.locator("form select[required]").first().selectOption("1010");
     await page.locator("form select[required]").last().selectOption("3000");
     await page.getByLabel("Debit", { exact: true }).first().fill("1.23");
     await page.getByLabel("Credit", { exact: true }).last().fill("1.23");
@@ -265,6 +265,56 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Browser chart, linked journals, inventory ledger and trial balance verified.",
     );
+    for(const title of ["Profit & Loss","Balance Sheet","Cash Flow"]){
+      step=title;
+      await click(title);
+      await page.getByText("Amount (INR)",{exact:true}).waitFor({timeout:12000});
+      for(const type of ["PDF","Excel"]){
+        step=title+" "+type;
+        const [file]=await Promise.all([page.waitForEvent("download",{timeout:18000}),click("Download "+type)]);
+        const chunks=[];
+        for await(const c of await file.createReadStream())chunks.push(c);
+        const bytes=Buffer.concat(chunks);
+        if(type==="PDF")assert.equal(bytes.subarray(0,4).toString(),"%PDF");
+        else{
+          const book=new (require("exceljs").Workbook)();
+          await book.xlsx.load(bytes);
+          const sheet=book.worksheets[0];
+          assert.equal(sheet.name,title);
+          assert.equal(typeof sheet.getCell("B3").value,"number");
+          if(title!=="Profit & Loss"){
+            const diff=sheet.getRows(3,sheet.rowCount-2).find(row=>/difference/i.test(row.getCell(1).text));
+            assert.equal(diff.getCell(2).value,0);
+          }
+        }
+      }
+    }
+    step="bank match";
+    await click("Bank Reconciliation");
+    await page.getByRole("row").filter({hasText:"BROWSER-JV"}).getByRole("checkbox").check();
+    const expected=(await page.getByText(/Book closing .*Expected statement/).innerText()).split("Expected statement").pop().replace(/[^0-9.-]/g,"");
+    await input("Statement closing balance (INR)",expected);
+    await click("Save reconciliation");
+    await page.locator("summary").filter({hasText:"Matched"}).waitFor({timeout:12000});
+    step="period settings";
+    await click("Financial Periods");
+    await page.getByLabel("First month").selectOption("1");
+    await input("Lock through (clear to reopen)","2000-01-31");
+    await input("Reason for change","Synthetic period close");
+    page.once("dialog",d=>d.accept());
+    await click("Save financial period");
+    await page.getByText("Locked through 31-01-2000",{exact:true}).waitFor({timeout:12000});
+    await click("Bank Reconciliation");
+    await page.locator("summary").filter({hasText:"Matched"}).waitFor({timeout:12000});
+    assert(await page.getByRole("row").filter({hasText:"BROWSER-JV"}).getByRole("checkbox").isChecked());
+    await click("Financial Periods");
+    await page.getByLabel("First month").selectOption("4");
+    await input("Lock through (clear to reopen)","");
+    await input("Reason for change","Synthetic period reopen");
+    page.once("dialog",d=>d.accept());
+    await click("Save financial period");
+    await page.getByText("All periods are open",{exact:true}).waitFor({timeout:12000});
+    console.log("Three statement PDFs and spreadsheets, saved bank reconciliation, period lock and reopening verified.");
     await click("Daily Expenses");
     await page.locator("table.expenses").waitFor();
     step = "historical expense draft";

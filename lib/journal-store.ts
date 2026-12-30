@@ -10,6 +10,16 @@ import {
 } from "./accounting";
 import { check, Data } from "./farm";
 import { z } from "zod";
+import { readPeriod, requireOpen } from "./periods";
+export async function readReviews(
+  t: any,
+): Promise<import("./periods").Review[]> {
+  const rows = await t.settings.findMany({
+    where: { id: { startsWith: "finance:bank:" } },
+    orderBy: { updatedAt: "desc" },
+  });
+  return rows.map((row: any) => row.value);
+}
 export async function bookPage(t: any, after: string) {
   check(!after || /^JV-\d{8}$/.test(after), "Invalid journal cursor");
   const rows = await t.settings.findMany({
@@ -34,6 +44,7 @@ export async function bookPage(t: any, after: string) {
     return j;
   });
   return {
+    reviews: after ? [] : await readReviews(t),
     chart,
     journals,
     next: rows.length > 100 ? journals.at(-1)!.number : "",
@@ -61,6 +72,8 @@ export async function readBooks(t: any): Promise<Books> {
   return b;
 }
 async function append(t: any, entries: Journal[]) {
+  if (entries.length)
+    requireOpen(await readPeriod(t), ...entries.map((e) => e.date));
   if (entries.length)
     await t.settings.createMany({
       data: entries.map((value) => ({ id: "ledger:" + value.number, value })),

@@ -50,7 +50,7 @@ export const names: Row = {
   cash: "Cash Book",
   bank: "Bank Book",
   upi: "UPI Register",
-  profit: "Profit & Loss",
+  profit: "Operating Summary",
   batch: "Batch-wise Report",
   room: "Room-wise Report",
   stage: "Flush-wise Report",
@@ -179,7 +179,7 @@ export const today = () =>
 export const fmt = (s: string) => s?.split("-").reverse().join("-") || "";
 export const shift = (s: string, n: number) =>
   new Date(Date.parse(s) + n * 86400000).toISOString().slice(0, 10);
-export function range(key: string, t = today()) {
+export function range(key: string, t = today(), startMonth = 4) {
   const m = t.slice(0, 7) + "-01",
     y = +t.slice(0, 4),
     i = +t.slice(5, 7);
@@ -197,7 +197,13 @@ export function range(key: string, t = today()) {
         "-01",
       t,
     ],
-    "This Financial Year": [(i < 4 ? y - 1 : y) + "-04-01", t],
+    "This Financial Year": [
+      (i < startMonth ? y - 1 : y) +
+        "-" +
+        String(startMonth).padStart(2, "0") +
+        "-01",
+      t,
+    ],
     "All Dates": ["1900-01-01", "9999-12-31"],
   };
   return r[key] || [t, t];

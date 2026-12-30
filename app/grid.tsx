@@ -419,10 +419,13 @@ export function Grid() {
     invoice = ["sales", "expenses"].includes(k),
     allCols = fields[k].split(" "),
     lock = state.history.find((h: any) => h.lockKey === k + ":" + day),
-    locked = !edit || (!!lock && isDay);
+    cutoff = state.period?.through || "",
+    periodLocked = isDay && !!day && day <= cutoff,
+    locked = !edit || (!!lock && isDay) || periodLocked;
   const lockedRow = (r?: Row) =>
     !!r &&
-    (!!r.counted ||
+    ((!!r.date && r.date <= cutoff) ||
+      !!r.counted ||
       !!r.returnOf ||
       !!r.side ||
       !!r.settlementId ||
@@ -1275,7 +1278,9 @@ export function Grid() {
         )}
         <small>
           {locked
-            ? "Read only"
+            ? periodLocked
+              ? "Period locked through " + cutoff
+              : "Read only"
             : dirty
               ? busy
                 ? "Saving…"
@@ -1283,7 +1288,7 @@ export function Grid() {
               : saved || "Up to date"}
         </small>
         <span className="spacer" />
-        {isDay && edit && (!lock || admin) && (
+        {isDay && edit && !periodLocked && (!lock || admin) && (
           <button
             disabled={dirty}
             onClick={async () => {

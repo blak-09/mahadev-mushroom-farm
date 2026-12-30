@@ -1,4 +1,5 @@
 import { valuation } from "../lib/stock-cost";
+import { Review, staleReview } from "../lib/periods";
 import { useState, useEffect } from "react";
 import {
   Books,
@@ -13,6 +14,7 @@ import {
 import { known, dec, today, fmt, money } from "../lib/farm";
 import { useFarm } from "./context";
 import { Filters } from "./workspace";
+import { bankCheck, statements } from "../lib/statements";
 
 const blank = (): Line => ({ code: "", debit: "", credit: "" });
 const currency = (n: ReturnType<typeof dec>) => money(n.toFixed(2));
@@ -46,7 +48,7 @@ export function Accounting() {
     let stale = false;
     async function load() {
       let after = "";
-      const books: Books = { chart: [], journals: [] };
+      const books: Books & { reviews?: Review[] } = { chart: [], journals: [] };
       do {
         const r = await fetch(
           "/api/farm?ledger&revision=" +
@@ -63,7 +65,10 @@ export function Accounting() {
           (part.next && part.next <= after)
         )
           throw Error();
-        if (!after) books.chart = part.chart;
+        if (!after) {
+          books.chart = part.chart;
+          books.reviews = part.reviews;
+        }
         books.journals.push(...part.journals);
         after = part.next;
       } while (after && !stale);
@@ -90,7 +95,7 @@ export function Accounting() {
     );
   return <BooksPanel b={loaded.books} />;
 }
-function BooksPanel({ b }: { b: Books }) {
+function BooksPanel({ b }: { b: Books & { reviews?: Review[] } }) {
   const { raw, page, f, admin, run } = useFarm();
   const [busy, wait] = useState(false),
     [selected, choose] = useState("1000"),
@@ -190,8 +195,26 @@ function BooksPanel({ b }: { b: Books }) {
           )}
         </details>
       )}
-      {page !== "chart" && <Filters />}
-      {page === "chart" ? (
+      {page !== "chart" && page !== "periods" && <Filters />}
+      {page === "periods" ? (
+        <Periods />
+      ) : ["earnings", "balanceSheet", "cashFlow", "bankReview"].includes(
+          page,
+        ) ? (
+        !f.from || !f.to || f.from > f.to ? (
+          <p role="alert">Choose a valid date range.</p>
+        ) : page === "bankReview" ? (
+          <BankReview
+            key={f.from + f.to}
+            b={b}
+            from={f.from}
+            to={f.to}
+            reviews={b.reviews || []}
+          />
+        ) : (
+          <Statement b={b} provisional={!!incomplete || pending.length > 0} />
+        )
+      ) : page === "chart" ? (
         <>
           {admin && (
             <form
@@ -239,6 +262,15 @@ function BooksPanel({ b }: { b: Books }) {
                       ))}
                   </select>
                 </label>
+                {["Assets", "Liabilities"].includes(group) && (
+                  <label>
+                    Term (top-level accounts)
+                    <select name="term">
+                      <option>Current</option>
+                      <option>Non-current</option>
+                    </select>
+                  </label>
+                )}
                 <button className="primary" disabled={busy}>
                   Create account
                 </button>
@@ -253,7 +285,10 @@ function BooksPanel({ b }: { b: Books }) {
             {b.chart.map((a) => (
               <tr key={a.code}>
                 <td>{names.get(a.code)}</td>
-                <td>{a.group}</td>
+                <td>
+                  {a.group}
+                  {!a.parent && a.term ? " · " + a.term : ""}
+                </td>
                 <td>{names.get(a.parent) || "—"}</td>
                 <td>
                   {isControl(a.code) ? (
@@ -524,5 +559,321 @@ function BooksPanel({ b }: { b: Books }) {
         </>
       )}
     </section>
+  );
+}
+
+function Statement({ b, provisional }: { b: Books; provisional: boolean }) {
+  const { page, raw, f, download, state } = useFarm();
+  const report = statements(b, raw, f.from, f.to);
+  const sheet = page === "balanceSheet",
+    flow = page === "cashFlow";
+  const rows = sheet
+    ? report.balanceSheet
+    : flow
+      ? report.cashFlow
+      : report.earnings;
+  const issues = sheet ? report.review : flow ? report.flowReview : [];
+  const failed = sheet
+    ? !report.difference.eq(0)
+    : flow
+      ? !report.cashDifference.eq(0)
+      : false;
+  return (
+    <>
+      <h3>
+        {provisional || failed || issues.length ? "Provisional · " : ""}
+        {sheet ? "As of " + fmt(f.to) : fmt(f.from) + " – " + fmt(f.to)}
+      </h3>
+      <p>
+        Posted journals only.{" "}
+        {flow
+          ? "Cash and bank include UPI. Internal transfers cancel out."
+          : sheet
+            ? "Balances include earlier periods. Review custom liability maturities separately."
+            : "Returns and expenses reduce profit. Missing stock costs can overstate profit."}
+      </p>
+      {failed && (
+        <p role="alert">
+          Totals do not reconcile. Check the trial balance before using this
+          report.
+        </p>
+      )}
+      {!!issues.length && (
+        <details>
+          <summary role="alert">
+            Classification needed ({issues.length})
+          </summary>
+          {issues.map((i) => (
+            <p key={i}>{i}</p>
+          ))}
+        </details>
+      )}
+      <div className="actions bar">
+        <button
+          onClick={() =>
+            download(page, { revision: state.revision, directPDF: true })
+          }
+        >
+          Download PDF
+        </button>
+        <button onClick={() => download(page, { revision: state.revision })}>
+          Download Excel
+        </button>
+      </div>
+      <Table head={["Particulars", "Amount (INR)"]}>
+        {rows.map(([label, value, total]) => (
+          <tr key={label}>
+            {total ? (
+              <>
+                <th scope="row">{label}</th>
+                <th>{currency(value)}</th>
+              </>
+            ) : (
+              <>
+                <td>{label}</td>
+                <td>{currency(value)}</td>
+              </>
+            )}
+          </tr>
+        ))}
+      </Table>
+    </>
+  );
+}
+
+function BankReview({
+  b,
+  from,
+  to,
+  reviews,
+}: {
+  b: Books;
+  from: string;
+  to: string;
+  reviews: Review[];
+}) {
+  const { state, run, setF, sheetDirty } = useFarm();
+  const saved = reviews.find((r) => r.from === from && r.to === to);
+  const [cleared, setCleared] = useState(() => {
+    const eligible = bankCheck(b, from, to, new Set(), "", reviews).items;
+    const previous = new Set(saved?.cleared);
+    return new Set(
+      eligible.filter((row) => previous.has(row.key)).map((row) => row.key),
+    );
+  });
+  const [amount, setAmount] = useState(saved?.statement || "");
+  const [busy, wait] = useState(false);
+  const locked = from <= state.period.through;
+  const dirty =
+    amount !== (saved?.statement || "") ||
+    cleared.size !== (saved?.cleared.length || 0) ||
+    !!saved?.cleared.some((k) => !cleared.has(k));
+  useEffect(() => {
+    sheetDirty.current = dirty;
+    return () => {
+      sheetDirty.current = false;
+    };
+  }, [dirty, sheetDirty]);
+  const r = bankCheck(b, from, to, cleared, amount, reviews);
+  return (
+    <>
+      <h3>
+        Bank including UPI · {fmt(from)} – {fmt(to)}
+      </h3>
+      <p>
+        {r.prior
+          ? "Includes outstanding entries from " +
+            fmt(r.prior.to) +
+            " and subsequent bank activity."
+          : "Start from a reconciled opening balance of " +
+            currency(r.summary.opening) +
+            "."}{" "}
+        Tick only transactions shown on the statement. Save before changing
+        dates.
+      </p>
+      {locked && <p>Period locked through {fmt(state.period.through)}.</p>}
+      {saved && staleReview(b, saved, reviews) && (
+        <p role="alert">
+          Bank entries changed since this match. Check the opening balance and
+          review all lines again.
+        </p>
+      )}
+      <label>
+        Statement closing balance (INR)
+        <input
+          inputMode="decimal"
+          disabled={locked || busy}
+          value={amount}
+          onChange={(e) => setAmount(e.target.value.trim())}
+        />
+      </label>
+      <p>
+        Book closing {currency(r.summary.closing)} · Uncleared net{" "}
+        {currency(r.outstanding)} · Expected statement {currency(r.expected)}
+      </p>
+      <h3 role="status">
+        {!amount
+          ? "Enter the closing balance to compare"
+          : !r.difference
+            ? "Use a number with up to two decimal places"
+            : r.difference.eq(0)
+              ? "Balances match"
+              : "Expected minus statement " + currency(r.difference)}
+      </h3>
+      <button
+        className="primary"
+        disabled={
+          busy ||
+          locked ||
+          !r.items.length ||
+          !r.difference?.eq(0) ||
+          (!dirty && !!saved && !staleReview(b, saved, reviews))
+        }
+        onClick={async () => {
+          wait(true);
+          try {
+            await run({
+              action: "bankMatch",
+              entry: { from, to, cleared: [...cleared], statement: amount },
+            });
+          } finally {
+            wait(false);
+          }
+        }}
+      >
+        Save reconciliation
+      </button>
+      <Table
+        head={["Cleared", "Date", "Journal", "Reference", "Movement (INR)"]}
+      >
+        {r.items.map((row) => (
+          <tr key={row.key}>
+            <td>
+              <input
+                type="checkbox"
+                aria-label={"Cleared " + row.key}
+                disabled={locked || busy}
+                checked={cleared.has(row.key)}
+                onChange={(e) => {
+                  const next = new Set(cleared);
+                  if (e.target.checked) next.add(row.key);
+                  else next.delete(row.key);
+                  setCleared(next);
+                }}
+              />
+            </td>
+            <td>{fmt(row.date)}</td>
+            <td>{row.number}</td>
+            <td>{row.reference}</td>
+            <td>{currency(row.amount)}</td>
+          </tr>
+        ))}
+      </Table>
+      {!r.items.length && <p>No bank entries in this period.</p>}
+      <h3>Reconciliation history</h3>
+      {!reviews.length && <p>No saved reconciliations.</p>}
+      {reviews.map((item) => (
+        <details key={item.at}>
+          <summary>
+            {fmt(item.from)} – {fmt(item.to)} · {money(item.statement)} ·{" "}
+            {staleReview(b, item, reviews) ? "Review required" : "Matched"}
+          </summary>
+          <p>
+            {item.author} · {new Date(item.at).toLocaleString()} · Book closing{" "}
+            {money(item.closing)} · Uncleared net {money(item.outstanding)}
+          </p>
+          <p>Cleared lines · {item.cleared.join(", ") || "None"}</p>
+          <button
+            disabled={dirty}
+            onClick={() => setF({ from: item.from, to: item.to })}
+          >
+            Open date range
+          </button>
+        </details>
+      ))}
+    </>
+  );
+}
+
+function Periods() {
+  const { admin, state, run } = useFarm();
+  const { month, through } = state.period;
+  const [busy, wait] = useState(false);
+  const months = Array.from({ length: 12 }, (_, i) =>
+    new Date(2020, i, 1).toLocaleString("en-IN", { month: "long" }),
+  );
+  return (
+    <>
+      <h3>Financial year starts in {months[month - 1]}</h3>
+      <p>
+        {through ? "Locked through " + fmt(through) : "All periods are open"}
+      </p>
+      <p>
+        The lock includes the selected date. It protects dated entries and
+        journal postings. Changing the financial year changes date filters only.
+      </p>
+      {admin ? (
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const form = new FormData(e.currentTarget);
+            const entry = {
+              month: Number(form.get("month")),
+              through: String(form.get("through")),
+              reason: String(form.get("reason")),
+            };
+            if (
+              !confirm(
+                (entry.through < through
+                  ? "Reopen previously locked dates? "
+                  : entry.through > through
+                    ? "Lock all entries through " + fmt(entry.through) + "? "
+                    : "Update financial year? ") +
+                  "This change will be logged.",
+              )
+            )
+              return;
+            wait(true);
+            try {
+              await run({ action: "period", entry });
+            } finally {
+              wait(false);
+            }
+          }}
+        >
+          <div className="settings">
+            <label>
+              First month
+              <select name="month" defaultValue={month}>
+                {months.map((m, i) => (
+                  <option key={m} value={i + 1}>
+                    {m}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Lock through (clear to reopen)
+              <input
+                type="date"
+                min="1900-01-01"
+                max={today()}
+                name="through"
+                defaultValue={through}
+              />
+            </label>
+            <label>
+              Reason for change
+              <input name="reason" required minLength={3} maxLength={250} />
+            </label>
+          </div>
+          <button className="primary" disabled={busy}>
+            Save financial period
+          </button>
+        </form>
+      ) : (
+        <p>Only administrators can change the period.</p>
+      )}
+    </>
   );
 }

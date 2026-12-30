@@ -1,7 +1,21 @@
 import { snapshot } from "./monitor";
+import { statementNames, statementTable } from "./statement-export";
+import {
+  readPeriod,
+  requireOpen,
+  periodChange,
+  periodKey,
+  reconcileBank,
+} from "./periods";
 import { countAdjustment } from "./operations";
-import { financial } from "./accounting";
-import { bookPage, postChanges, accountingAction } from "./journal-store";
+import { differences, financial } from "./accounting";
+import {
+  bookPage,
+  postChanges,
+  accountingAction,
+  readBooks,
+  readReviews,
+} from "./journal-store";
 import { purchase, settlement } from "./transactions";
 import { returnRow, invoiceTable, reviewExpense } from "./workflows";
 import { linked, norm, checkMasters, checkActive } from "./masters";
@@ -317,6 +331,7 @@ export function farmHandlers(
                           { id: { startsWith: "sale-detail:" } },
                           { id: { startsWith: "expense-detail:" } },
                           { id: { startsWith: "ledger:" } },
+                          { id: { startsWith: "finance:" } },
                           { id: "farm" },
                           { id: { startsWith: "draft:" } },
                         ],
@@ -369,6 +384,7 @@ export function farmHandlers(
           webRestore: admin && localRestore(),
           ...(await initialPages(t, u)),
           config: await config(t),
+          period: u.role === "Viewer" ? undefined : await readPeriod(t),
           revision: await revision(t),
           logs: !admin
             ? []
@@ -404,6 +420,8 @@ export function farmHandlers(
         "draft",
         "purchase",
         "countStock",
+        "period",
+        "bankMatch",
         "chart",
         "journal",
         "reverse",
@@ -440,6 +458,43 @@ export function farmHandlers(
         });
       };
 
+      if (typeof k === "string" && Object.hasOwn(statementNames, k)) {
+        authorize(u, "ledger");
+        const key = k as keyof typeof statementNames;
+        const table = await db.$transaction(
+          async (t) => {
+            if (b.revision !== (await revision(t)))
+              throw new Denied(409, "Refresh before exporting statements");
+            return statementTable(
+              await readBooks(t),
+              await read(t),
+              key,
+              b.filter,
+            );
+          },
+          { isolationLevel: "RepeatableRead", timeout: 45000 },
+        );
+        const base = key + "_" + table.from + "_" + table.to;
+        if (action === "pdf") {
+          const file = await pdf(table, c);
+          await audit(table.title);
+          return download(
+            file.buffer,
+            base + ".pdf",
+            "application/pdf",
+            file.pages,
+          );
+        }
+        const wb = new Excel.Workbook();
+        excelTable(wb, table, c, statementNames[key]);
+        const file = await wb.xlsx.writeBuffer();
+        await audit(table.title);
+        return download(
+          file,
+          base + ".xlsx",
+          "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        );
+      }
       const source = id
         ? await db.report.findUnique({
             where: { id },
@@ -566,7 +621,40 @@ export function farmHandlers(
             after: any = null,
             target = String(k || id || action),
             result: any = {};
-          if (action === "countStock") {
+          const period = await readPeriod(t);
+          if (action === "period") {
+            const { value, reason } = periodChange(b.entry);
+            if (value.through > period.through) {
+              const pending = differences(await readBooks(t), await read(t));
+              check(
+                !pending.some((x) =>
+                  [x.prior, x.next].some((j) => j && j.date <= value.through),
+                ),
+                "Post or correct outstanding source changes before closing this period",
+              );
+            }
+            before = period;
+            after = { ...value, reason };
+            target = "Financial periods";
+            await t.settings.upsert({
+              where: { id: periodKey },
+              create: { id: periodKey, value },
+              update: { value },
+            });
+          } else if (action === "bankMatch") {
+            const value = reconcileBank(
+              await readBooks(t),
+              b.entry,
+              u.name,
+              period,
+              await readReviews(t),
+            );
+            await t.settings.create({
+              data: { id: "finance:bank:" + crypto.randomUUID(), value },
+            });
+            after = value;
+            target = "Bank reconciliation · " + value.to;
+          } else if (action === "countStock") {
             const d = await read(t);
             const row = countAdjustment(
               d,
@@ -577,6 +665,7 @@ export function farmHandlers(
               !d.stock.some((r) => r.id === row.id),
               "Count already posted",
             );
+            requireOpen(period, row.date);
             d.stock.push(row);
             validate(d);
             await upsert(t, "stock", row, d);
@@ -613,6 +702,7 @@ export function farmHandlers(
                 head.attachment = (await attach(t, b.file, u.name)).id;
             }
             for (const line of lines) {
+              requireOpen(period, line.row.date);
               await upsert(t, line.k, line.row, d);
               d[line.k].push(line.row);
             }
@@ -765,6 +855,7 @@ export function farmHandlers(
                 if (!r.returnOf) checkActive(c, r, old);
                 if (k === "expenses" && old) r.sourceRow = old.sourceRow || "";
               }
+              requireOpen(period, old?.date, r?.date);
               if (old) before.push(old);
               for (const x of [old, r])
                 if (x?.date)
@@ -864,6 +955,12 @@ export function farmHandlers(
               },
             });
           } else if (action === "reopen") {
+            if (period.through) {
+              const report = await t.report.findUniqueOrThrow({
+                where: { id },
+              });
+              requireOpen(period, report.lockKey?.split(":")[1]);
+            }
             before = await t.report.update({
               where: { id },
               data: { lockKey: null },

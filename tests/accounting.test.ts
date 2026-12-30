@@ -12,7 +12,12 @@ import {
   balanced,
 } from "../lib/accounting";
 import { Data, models, dec } from "../lib/farm";
-import { tables, validateTables } from "../lib/backup";
+import {
+  tables,
+  validateTables,
+  encryptArchive,
+  decryptArchive,
+} from "../lib/backup";
 const date = "2027-01-01",
   later = "2027-01-02",
   actor = "Synthetic staff";
@@ -173,7 +178,24 @@ test("historical review is explicit, source edits reverse and replace, deletion 
   assert.equal(synchronize(b, d, actor).length, 0);
   assert.equal(ledger(b, "6000", date, later).summary.closing.toString(), "0");
 });
-test("backup allowlist only admits chart and numbered journal keys", () => {
+test("period and reconciliation history survive encrypted backup alongside journals", () => {
+  const data: any = Object.fromEntries(tables.map((k) => [k, []]));
+  data.settings = [
+    { id: "finance:period", value: { month: 7, through: "2026-12-31" } },
+    {
+      id: "finance:bank:" + crypto.randomUUID(),
+      value: { statement: "11.50", cleared: ["JV-00000001-0"] },
+    },
+  ];
+  const key = new Uint8Array(32).fill(13);
+  assert.deepEqual(
+    decryptArchive(encryptArchive(JSON.stringify(data), key), key),
+    data,
+  );
+  data.settings.push({ id: "finance:bank:invalid" });
+  assert.throws(() => validateTables(data));
+});
+test("backup allowlist only admits chart and numbered journal keys under ledger", () => {
   const data: any = Object.fromEntries(tables.map((k) => [k, []]));
   data.settings = [{ id: "ledger:chart" }, { id: "ledger:JV-00000001" }];
   validateTables(data);

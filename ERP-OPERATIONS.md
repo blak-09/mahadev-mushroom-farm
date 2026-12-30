@@ -106,6 +106,29 @@ Administrators can open Administration → System Monitoring. Check again runs a
 - A fresh local Chrome session verified 11 visible Sales fields, nine Expense fields, a decimal expense saved and reloaded, and horizontal grid scrolling at 390px. This is a smoke test. It does not establish full mobile usability.
 - The supplied workbook was inspected locally for layout and header compatibility. Its entries were never posted. Production data, live recovery and production deployment have not been tested in this increment.
 
+## Phase 5 financial statements
+
+Open Accounting and choose Profit & Loss, Balance Sheet or Cash Flow. Select the date range before downloading the PDF or Excel file. The download uses the same posted journal revision as the screen. If another user changes the books, review the refreshed statement before exporting. The Finance menu's Operating Summary still uses source records.
+
+- Profit & Loss shows signed contributions. Returns and costs normally appear negative. The balance sheet includes opening balances, retained earnings from earlier periods and the selected period’s result. Check the difference line against zero.
+- For a new top-level asset or liability choose Current or Non-current. Subaccounts inherit their parent’s classification. Existing custom balances without a classification are listed separately for review.
+- Cash Flow includes cash and bank with UPI. Transfers between these accounts cancel. Opening entries are shown separately. Review mixed allocations and any unclassified amounts. Missing costs or pending source changes can make results provisional even when totals reconcile.
+
+### Bank reconciliation
+
+1. Open Bank Reconciliation and choose the statement dates. The worksheet uses the combined bank and UPI account 1010. For the first match, start from a verified opening balance or include all outstanding entries in the range.
+2. Enter the statement closing balance in INR and tick each cleared line. Verify the reference, movement and date against the statement. An unchecked payment reduces book cash but has not yet reduced the statement balance.
+3. Save when the difference is zero. An administrator or accountant can save a match. Save before changing dates. The next period includes uncleared lines from the most recent earlier match. Review backdated changes and correct earlier periods in chronological order.
+4. Open Reconciliation history to inspect earlier matches. A new match adds a history entry and leaves earlier versions intact. Matching produces no journal postings.
+
+### Closing and reopening
+
+An administrator can set the first month in Accounting → Financial Periods. April is the default. Select This Financial Year again after changing the month. This changes the filter and leaves existing dates intact.
+
+Check unposted sources, stock costs, reconciliation and trial balance before closing. Enter the inclusive lock date and a reason. Review the confirmation before saving. The server checks the previous and proposed dates and any resulting journal postings. Reopening a daily report cannot override this lock. To reopen a period, move the cutoff back or clear it, give the reason and confirm. Separate daily report locks remain in effect.
+
+Period configuration and bank history use existing Settings records. Backups created before this release lack these records. Take a fresh encrypted backup after configuration and verify recovery on an isolated instance.
+
 ## Remaining work
 
-Verify each release against its local test record. Later phases include financial statements and management reporting. The trial balance covers posted entries only. No production valuation was posted during local testing. See ERP-AUDIT.md for the sequence and release gates.
+Verify each release against its local test record. Later phases cover management, reporting and security. The trial balance covers posted entries only. No production valuation was posted during local testing. See ERP-AUDIT.md for the sequence and release gates.
