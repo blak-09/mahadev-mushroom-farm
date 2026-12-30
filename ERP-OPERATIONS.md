@@ -86,6 +86,14 @@ Each posted journal has an immutable numbered record in the existing Settings ta
 
 Known values post through inventory (1200), production in progress (1210), stock receipts clearing (1220), cost of goods sold (5000), losses (6200) and purchase return variance (8010). Count differences use 3100. Reconcile manual receipts against clearing. Purchases already debit inventory. Blank costs suspend valuation of a mixed pool until depletion or correction. Review unknown movements and the historical posting preview before relying on totals. No historical cost is inferred from sales prices. Run an isolated restore using the current version before releasing.
 
+## Business Analytics and System Monitoring
+
+Open Business Analytics below Dashboard. Choose a period and switch between daily and monthly grouping. Growth compares net sales with the preceding equal-length period when a positive baseline exists. Cash flow excludes opening balances, transfers and adjustments. An advance enters cash once, even when applied to several invoices. Select a ranked customer, supplier, product or batch to see its transactions. Outstanding balances include earlier open invoices through the cutoff.
+
+Margins are operational estimates. Gross profit uses recorded sales after returns less weighted-average cost of sales. The net estimate includes other income and recognized expenses. Missing costs suppress affected margins. Manual journals and closing adjustments are excluded. The comparison budget stays in the current view and clears when dates change.
+
+Administrators can open Administration → System Monitoring. Check again runs a read-only database query and refreshes server counters. Refresh the workspace to update farm checks. The server retains up to 500 timing and status samples for 15 minutes in memory. The 95th percentile shows the response time within which 95% of sampled requests completed. Slow requests took at least two seconds. A restart clears the sample and separate instances have independent counts. This view cannot establish site-wide uptime.
+
 ## Verification record
 
 - Phase 4 passed 65 automated tests and an isolated production build. Local Chrome verified inventory, stock ledger, batch costs and monthly wastage. Synthetic PostgreSQL checks verified saved batch and harvest details, original-cost returns, wastage, negative stock denial, physical counts, linked cost journals, restore and signed-out denial. The disposable cluster was removed. No live data was used.

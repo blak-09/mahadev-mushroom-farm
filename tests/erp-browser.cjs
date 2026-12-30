@@ -159,6 +159,36 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Browser purchase, supplier payment and receipts screen verified.",
     );
+    step = "business analytics";
+    await click("Business Analytics");
+    await click("Monthly");
+    await page.getByLabel("Trend", { exact: true }).selectOption("flow");
+    await page
+      .locator(".rankings")
+      .getByRole("button", { name: "Suppliers", exact: true })
+      .click();
+    await click("Fixture vendor");
+    await page
+      .locator(".rankings")
+      .getByText("BROWSER-1", { exact: true })
+      .first()
+      .waitFor();
+    await input("Period budget (INR)", "100");
+    step = "monitoring";
+    await click("Administration");
+    await click("System Monitoring");
+    await page
+      .locator(".insight-cards")
+      .getByText("Connected", { exact: true })
+      .waitFor();
+    await click("Check again");
+    await page
+      .locator(".insight-cards")
+      .getByText("Connected", { exact: true })
+      .waitFor();
+    console.log(
+      "Business analytics, supplier detail and administrator database check passed.",
+    );
     step = "stock valuation";
     await click("Inventory Management");
     await page

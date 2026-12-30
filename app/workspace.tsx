@@ -45,6 +45,7 @@ import { Context, post, saveUrl, useFarm } from "./context";
 import { Accounting } from "./accounting";
 import { Transactions } from "./transactions";
 import Outstanding from "./outstanding";
+import { Analytics, Health } from "./insights";
 import Dashboard from "./dashboard";
 import { Grid, TableView } from "./grid";
 import { Books, ImportSheet, Admin, Generator } from "./tools";
@@ -378,7 +379,14 @@ export default function Workspace() {
     .filter(
       (k) =>
         admin ||
-        !["users", "backup", "settings", "templates", "logs"].includes(k),
+        ![
+          "health",
+          "users",
+          "backup",
+          "settings",
+          "templates",
+          "logs",
+        ].includes(k),
     );
   const matches = [
     ...options.map((k) => [titles[k], k]),
@@ -445,6 +453,12 @@ export default function Workspace() {
               onClick={() => go("home")}
             >
               <LayoutDashboard /> Dashboard
+            </button>
+            <button
+              className={page === "analytics" ? "active" : ""}
+              onClick={() => go("analytics")}
+            >
+              <ChartNoAxesCombined /> Business Analytics
             </button>
             {groups.map(([title, Icon, keys], i) => (
               <div key={i}>
@@ -580,6 +594,10 @@ export default function Workspace() {
             </div>
             {page === "home" ? (
               <Dashboard />
+            ) : page === "analytics" ? (
+              <Analytics />
+            ) : page === "health" && admin ? (
+              <Health />
             ) : [
                 "chart",
                 "journals",

@@ -1,3 +1,4 @@
+import { snapshot } from "./monitor";
 import { countAdjustment } from "./operations";
 import { financial } from "./accounting";
 import { bookPage, postChanges, accountingAction } from "./journal-store";
@@ -190,6 +191,7 @@ export function farmHandlers(
       id = q.get("id") || "",
       admin = u.role === "Administrator";
     const selectors = [
+      "health",
       "ledger",
       "page",
       "audit",
@@ -200,6 +202,19 @@ export function farmHandlers(
       "backup",
     ].filter((k) => q.has(k));
     if (selectors.length > 1) throw new Denied(400, "Choose one resource");
+    if (q.has("health")) {
+      authorize(u, "health");
+      const start = performance.now();
+      try {
+        await db.$queryRaw`SELECT 1`;
+        return json({
+          ...snapshot(),
+          databaseMs: Math.round(performance.now() - start),
+        });
+      } catch {
+        return json("Database check unavailable", 503);
+      }
+    }
     if (q.has("ledger")) {
       authorize(u, "ledger");
       return db.$transaction(

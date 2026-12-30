@@ -630,3 +630,20 @@ test("ledger and journal role boundaries are enforced at the API", async () => {
   assert.equal((await fixture(staff).send("?ledger&revision=1")).status, 409);
   assert.equal((await fixture(null).send("?ledger&revision=0")).status, 401);
 });
+
+test("only admins can run health probes and failed checks never include driver details", async () => {
+  for (const who of [null, viewer, staff])
+    assert.equal((await fixture(who).send("?health")).status, who ? 403 : 401);
+  const { send, fake, writes } = fixture(admin);
+  const r = await send("?health");
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("cache-control")!, /no-store/);
+  assert.equal(typeof (await r.json()).databaseMs, "number");
+  fake.$queryRaw = async () => {
+    throw Error("fixture private detail");
+  };
+  const failed = await send("?health");
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /fixture private detail/);
+  assert.deepEqual(writes, []);
+});

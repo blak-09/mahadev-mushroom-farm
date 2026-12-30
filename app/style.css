@@ -1074,3 +1074,17 @@ a {
     font-size: 14px !important;
   }
 }
+
+.insights .insight-row{display:flex;justify-content:space-between;align-items:center;gap:10px;padding:12px 0;border-bottom:1px solid var(--line);font-variant-numeric:tabular-nums}
+.insights .panel h3{font-size:16px;font-weight:650;margin:6px 0 12px}
+.insights .panel small{display:block;color:var(--muted);margin-top:10px;line-height:1.55}
+.insights .rankings{margin-bottom:18px}
+.insights .scroll{max-height:390px}
+.insights .insight-cards button:disabled{opacity:1;cursor:default}
+.insights .insight-cards button{gap:6px}
+.insights .insight-cards strong{overflow-wrap:anywhere}
+.insights .tabs{flex-wrap:wrap;max-width:100%}
+.insights .list b{margin-left:auto;color:var(--green)}
+.insights label input{display:block;margin-top:8px;width:100%}
+.insights .panel .list{white-space:normal;text-align:left}
+@media(max-width:720px){.insights .charts,.insights .cards{grid-template-columns:1fr}.insights .heading{align-items:flex-start;flex-direction:column;gap:10px}.insights .panel{padding:14px}.insights .tabs button{padding:7px}}

@@ -56,7 +56,7 @@ const trends = [
   "Sales vs Expenses",
   "Daily Sales Trend",
   "Monthly Revenue Trend",
-  "Profit & Loss Trend",
+  "Operating surplus trend",
   "Production vs Sales",
   "Wastage Trend",
   "Average Selling Price Trend",
@@ -124,8 +124,11 @@ export default function Dashboard() {
     [
       "Active Batches",
       String(
-        d.batches.filter((x) => ["Active", "Harvesting"].includes(x.status))
-          .length,
+        d.batches.filter((x) =>
+          ["Active", "In Progress", "Ready for Harvest", "Harvesting"].includes(
+            x.status,
+          ),
+        ).length,
       ),
       "batches",
     ],
@@ -147,7 +150,11 @@ export default function Dashboard() {
       "Available Stock",
       kg(
         sum(
-          inventory(d).filter((r) => r.batch && r.unit === "kg"),
+          inventory(d).filter(
+            (r) =>
+              r.stockGroup === "Finished Goods" &&
+              r.unit.toLowerCase() === "kg",
+          ),
           "balance",
           true,
         ),
@@ -185,7 +192,14 @@ export default function Dashboard() {
         : ops;
   const data = [
     ...new Set(
-      [...s, ...e, ...h].map((x) => x.date.slice(0, trend === 2 ? 7 : 10)),
+      [
+        ...s,
+        ...e,
+        ...h,
+        ...a.accounts.filter((r) =>
+          ["Other Income", "Other Expense"].includes(r.movement),
+        ),
+      ].map((x) => x.date.slice(0, trend === 2 ? 7 : 10)),
     ),
   ]
     .sort()
@@ -196,6 +210,8 @@ export default function Dashboard() {
         sales: rows(s),
         expenses: rows(e),
         harvest: rows(h),
+        accounts: rows(a.accounts),
+        payments: rows(a.payments),
       });
       return {
         day: fmt(day),
@@ -279,7 +295,11 @@ export default function Dashboard() {
       .sort((a, b) => +sum(b[1], "amount") - +sum(a[1], "amount"))
       .map(([x, a]) => [x, kg(sum(a, "qty")), money(sum(a, "amount"))]),
     d.batches
-      .filter((r) => ["Active", "Harvesting"].includes(r.status))
+      .filter((r) =>
+        ["Active", "In Progress", "Ready for Harvest", "Harvesting"].includes(
+          r.status,
+        ),
+      )
       .map((r) => [r.name, r.room, r.stage, r.status]),
     group(h, "room").map(([x, a]) => [x, kg(sum(a, "net", true))]),
     state.history.map((r: any) => [r.title, r.author]),

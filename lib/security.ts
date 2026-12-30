@@ -149,6 +149,7 @@ export function authorize(u: Actor | null, action: string) {
     "finalize",
   ];
   const restricted = [
+    "health",
     "countStock",
     "chart",
     "reverse",

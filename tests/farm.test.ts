@@ -71,7 +71,10 @@ test("ledger, monthly, CSR and dashboard agree without conflating harvest and sa
   assert.equal(sum(csr(a), "amount"), "26680");
   assert.equal(report(a, "monthly", f).totals[2], "26680");
   assert.equal(report(a, "sales", f).totals[7], "166");
-  assert.equal(inventory(a)[0].balance, "22");
+  // Same-day movements use UUIDs to break ties. Match balances by batch.
+  const balances = new Map(inventory(a).map((r) => [r.batch, r.balance]));
+  assert.equal(balances.get("B26"), "22");
+  assert.equal(balances.get("B27"), "112");
   d.payments.push(
     row("payments", {
       invoice: d.sales[0].id,

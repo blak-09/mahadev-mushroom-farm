@@ -555,6 +555,7 @@ export function register(d: Data) {
         date: r.date,
         reference: r.reference || r.id.slice(0, 8),
         party,
+        movement: r.movement || "",
         method,
         debit: incoming ? amount : "0",
         credit: incoming ? "0" : amount,

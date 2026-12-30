@@ -8,6 +8,8 @@ import {
 import { names, Row } from "../lib/farm";
 export const titles: Row = {
   ...names,
+  analytics: "Business Analytics",
+  health: "System Monitoring",
   chart: "Chart of Accounts",
   journals: "Journal Entries",
   ledger: "General Ledger",
@@ -102,6 +104,15 @@ export const groups: [string, any, string[]][] = [
   [
     "Administration",
     Settings,
-    ["import", "export", "templates", "logs", "backup", "users", "settings"],
+    [
+      "health",
+      "import",
+      "export",
+      "templates",
+      "logs",
+      "backup",
+      "users",
+      "settings",
+    ],
   ],
 ];
