@@ -794,6 +794,14 @@ export function farmHandlers(
             }
             d[k] = [...byId.values()];
             validate(d);
+            if (k === "sales") {
+              const customers = new Set(d.customers.map((r) => r.name));
+              for (const sale of after)
+                check(
+                  customers.has(sale.party),
+                  "Select a registered customer in Party Name before saving the sale.",
+                );
+            }
             if (b.draftKey?.startsWith("draft:" + u.id + ":"))
               await t.settings.deleteMany({ where: { id: b.draftKey } });
             if (action === "delete" && detailRegisters.includes(k))

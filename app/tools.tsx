@@ -341,6 +341,9 @@ export function Generator() {
           <Download />
           Excel
         </button>
+        <button onClick={() => download(key, { ...settings, directPDF: true })}>
+          <Download /> Download PDF
+        </button>
         <button className="primary" onClick={() => preview(key, settings)}>
           <FileText />
           Preview PDF

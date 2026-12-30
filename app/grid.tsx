@@ -1,5 +1,5 @@
 import { InlineMasters } from "./inline-masters";
-import { isRetired } from "../lib/masters";
+import { isRetired, norm } from "../lib/masters";
 import { SaleActions, ExpenseReview } from "./row-actions";
 import { posted, dueExpenses } from "../lib/workflows";
 import { useEffect, useState, useRef } from "react";
@@ -301,6 +301,9 @@ export function TableView() {
           <Download />
           Excel
         </button>
+        <button onClick={() => download(k, { directPDF: true })}>
+          <Download /> Download PDF
+        </button>
         <button className="primary" onClick={() => preview(k)}>
           <FileText />
           Preview PDF
@@ -480,6 +483,7 @@ export function Grid() {
   const filter = { from: day, to: day };
   const [previousDraft, showDraft] = useState<Row[]>([]);
   const edited = useRef(false);
+  const [problem, explain] = useState("");
   const savedDates = new Set(
     raw[k].filter((r) => !r.purchase).map((r) => r.date),
   );
@@ -514,6 +518,7 @@ export function Grid() {
     undo.current = [];
     redo.current = [];
     focus([0, 0]);
+    explain("");
     edited.current = false;
     showDraft([]);
     let alive = true;
@@ -602,6 +607,8 @@ export function Grid() {
     };
   }, [rows, dirty, busy, state.revision, previousDraft]);
   function update(a: Row[]) {
+    if (busy) return;
+    explain("");
     edited.current = true;
     if (a.length !== rows.length) sort(null);
     undo.current.push(rows);
@@ -798,35 +805,121 @@ export function Grid() {
     setPage(0);
     focus([indices[0], 0]);
   }
+  const missingBuyer =
+    k === "sales" &&
+    dirty &&
+    rows.find(
+      (r) =>
+        r.party?.trim() &&
+        changed(r) &&
+        !raw.customers.some((p) => p.name === r.party.trim()),
+    );
+  const match =
+    missingBuyer &&
+    raw.customers.find((p) => norm(p.name) === norm(missingBuyer.party));
+  async function registerBuyer() {
+    if (!missingBuyer || !admin || busy || locked || match) return;
+    loading(true);
+    const result = await run(
+      {
+        action: "save",
+        k: "customers",
+        rows: [
+          {
+            id: crypto.randomUUID(),
+            name: missingBuyer.party.trim(),
+            address: missingBuyer.address || "",
+          },
+        ],
+      },
+      false,
+      explain,
+    );
+    if (result) {
+      explain("");
+      status("Customer registered · Press Save to post the sale");
+    }
+    loading(false);
+  }
   async function save() {
     if (busy) return false;
-    if (!entered.length) return notify("Enter at least one row");
+    explain("");
+    function fail(reason: string) {
+      explain(reason);
+      return false;
+    }
+    if (!entered.length) return fail("Enter at least one row");
+    if (k === "sales") {
+      for (const [i, r] of rows.entries()) {
+        if (!filled(r) || !changed(r) || lockedRow(r)) continue;
+        const missing = [
+          "batch",
+          "stage",
+          "item",
+          "party",
+          "qty",
+          "rate",
+        ].filter((x) => !r[x]?.trim());
+        if (missing.length)
+          return fail(
+            "Row " +
+              (i + 3) +
+              " · Required: " +
+              missing.map((x) => label[x]).join(", "),
+          );
+        if (missingBuyer === r)
+          return fail(
+            "Row " +
+              (i + 3) +
+              " · Party Name must match a registered customer. Choose a customer or register this buyer first.",
+          );
+        const batch = raw.batches.find((b) => b.name === r.batch.trim());
+        if (!batch || batch.date > day)
+          return fail(
+            "Row " +
+              (i + 3) +
+              " · Choose an existing batch active on " +
+              fmt(day) +
+              ". Check Batch Management for its start date.",
+          );
+        if ((r.status === "Paid" || +r.initial > 0) && !r.method) {
+          toggle(true);
+          return fail(
+            "Row " + (i + 3) + " · Select a payment method in payment details.",
+          );
+        }
+      }
+    }
     if (isDay && entered.some((r) => r.date !== day))
-      return notify(
+      return fail(
         "Use the report date to switch days. Every daily row must match that date.",
       );
     if (k === "expenses" && entered.some((r) => !r.treatment)) {
       toggle(true);
-      return notify("Select classification for every expense in details");
+      return fail("Select classification for every expense in details");
     }
     const ids = new Set(entered.map((r) => r.id));
     if (list.some((x) => !ids.has(x.id)))
-      return notify("Use the trash icon to delete saved rows.");
+      return fail("Use the trash icon to delete saved rows.");
     const edits = rows.filter((r) => ids.has(r.id) && changed(r));
     if (edits.length > 4000)
-      return notify("Save a maximum of 4,000 changed rows at once.");
+      return fail("Save a maximum of 4,000 changed rows at once.");
     if (!edits.length) {
       mark(false);
       status("Up to date");
       return true;
     }
     loading(true);
-    const a = await run({
-      action: "save",
-      k,
-      rows: edits,
-      draftKey: previousDraft.length ? undefined : draftKey,
-    });
+    const a = await run(
+      {
+        action: "save",
+        k,
+        rows: edits,
+        draftKey: previousDraft.length ? undefined : draftKey,
+      },
+      false,
+      explain,
+    );
     if (a) {
       mark(false);
       status(
@@ -897,6 +990,53 @@ export function Grid() {
             {list.filter((r) => !posted(r)).length} pending or rejected ·{" "}
             {fmt(day)}
           </small>
+        </div>
+      )}
+      {missingBuyer && !locked && (
+        <div className="actions save-issue">
+          <span>
+            Row {rows.indexOf(missingBuyer) + 3} · Unregistered buyer:{" "}
+            {missingBuyer.party}
+          </span>
+          {match ? (
+            <button
+              disabled={busy}
+              onClick={() =>
+                change(rows.indexOf(missingBuyer), "party", match.name)
+              }
+            >
+              Use {match.name}
+            </button>
+          ) : admin ? (
+            <button disabled={busy} onClick={registerBuyer}>
+              Register buyer
+            </button>
+          ) : (
+            <small>
+              Select a registered customer or ask an administrator to add this
+              buyer.
+            </small>
+          )}
+        </div>
+      )}
+      {problem && (
+        <p role="alert" className="save-issue">
+          <strong>Save not confirmed · </strong>
+          {problem} Your edits are excluded from reports until saved.
+        </p>
+      )}
+      {k === "sales" && (
+        <div className="actions">
+          <strong>
+            Posted sales · {fmt(day)} · {money(sum(list, "amount"))}
+          </strong>
+          <button disabled={busy || dirty} onClick={() => go("monthly")}>
+            View monthly sales
+          </button>
+          <button disabled={busy || dirty} onClick={() => go("analytics")}>
+            View sales analytics
+          </button>
+          {dirty && <small>Save to update totals and reports.</small>}
         </div>
       )}
       {!!previousDraft.length && (
@@ -1018,7 +1158,9 @@ export function Grid() {
           {locked
             ? "Read only"
             : dirty
-              ? saved || "Editing…"
+              ? busy
+                ? "Saving…"
+                : saved || "Editing…"
               : saved || "Up to date"}
         </small>
         <span className="spacer" />
@@ -1581,6 +1723,7 @@ export function Grid() {
                             : v,
                         disabled:
                           locked ||
+                          busy ||
                           lockedRow(r) ||
                           (x === "status" && !!receipts.get(r.id)?.length) ||
                           (compact && x === "amount"

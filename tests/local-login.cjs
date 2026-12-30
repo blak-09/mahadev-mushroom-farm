@@ -150,7 +150,7 @@ module.exports = async function checkLogin(db) {
       const res=await postFarm({action:"save",k,rows:[row],decision});
       assert.equal(res.status,expected,k+" "+(decision||"save")+" expected "+expected+" got "+res.status);
     };
-    await saveRow("customers",{id:randomUUID(),name:party,email:"test@example.invalid",customerType:"Retail"});assert.equal((await readState()).data.customers[0].email,"test@example.invalid");
+    await saveRow("customers",{id:randomUUID(),name:party,email:"test@example.invalid",customerType:"Retail"});assert.equal((await readState()).data.customers.find(r=>r.name===party).email,"test@example.invalid");
     await saveRow("batches",{id:randomUUID(),name:batch,room:"Synthetic Room",item,date,stage,status:"Ready for Harvest",bags:"20"});
     await saveRow("harvest",{id:randomUUID(),batch,item,date,stage,gross:"50",waste:"0",grade:"Fresh",quality:"A",unitCost:"4",expiry:"2027-02-03"});
     const sale={id:randomUUID(),batch,item,date,stage,party,qty:"50",rate:"160",discount:"100",status:"Partially Paid",initial:"5000",method:"Cash"};

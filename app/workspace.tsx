@@ -54,8 +54,43 @@ const initial = () => {
   const [from, to] = range("This Month");
   return { from, to };
 };
+function calendarMonth(day: string) {
+  const month = day.slice(0, 7);
+  return {
+    from: month + "-01",
+    to: new Date(Date.UTC(+month.slice(0, 4), +month.slice(5), 0))
+      .toISOString()
+      .slice(0, 10),
+  };
+}
 export function Filters({ detail = false }: { detail?: boolean }) {
-  const { f, setF, raw, c } = useFarm();
+  const { f, setF, raw, c, page, setDay } = useFarm();
+  const showMonths = [
+    "monthly",
+    "monthlyExpenses",
+    "month",
+    "analytics",
+    "generate",
+    "home",
+  ].includes(page);
+  const months = showMonths
+    ? [
+        ...new Set(
+          (page === "monthly"
+            ? raw.sales
+            : page === "monthlyExpenses"
+              ? raw.expenses.filter(
+                  (r) =>
+                    !r.purchase &&
+                    !["Pending", "Rejected"].includes(r.approval),
+                )
+              : [...raw.sales, ...raw.expenses]
+          ).map((r) => r.date.slice(0, 7)),
+        ),
+      ]
+        .sort()
+        .reverse()
+    : [];
   const [custom, toggle] = useState(false);
   const opts = [
     "Today",
@@ -91,6 +126,37 @@ export function Filters({ detail = false }: { detail?: boolean }) {
           ))}
         </select>
       </div>
+      {months.length > 0 && (
+        <select
+          aria-label="Months with entries"
+          value=""
+          onChange={(e) => {
+            if (!e.target.value) return;
+            const date = e.target.value + "-01";
+            setF(calendarMonth(date));
+            toggle(false);
+            setDay(
+              raw.sales
+                .concat(raw.expenses)
+                .filter((r) => r.date.startsWith(e.target.value))
+                .map((r) => r.date)
+                .sort()
+                .at(-1) || date,
+            );
+          }}
+        >
+          <option value="">Months with entries</option>
+          {months.map((m) => (
+            <option key={m} value={m}>
+              {new Date(m + "-01T00:00:00Z").toLocaleDateString("en-GB", {
+                month: "long",
+                year: "numeric",
+                timeZone: "UTC",
+              })}
+            </option>
+          ))}
+        </select>
+      )}
       {(custom || value === "Custom" || detail) &&
         ["from", "to"].map((x) => (
           <input
@@ -193,24 +259,26 @@ export default function Workspace() {
     modal("");
     query("");
     if (innerWidth < 900) collapse(true);
-    if (k === "home" && ["monthly", "monthlyExpenses"].includes(page))
-      setF({ from: f.from, to: f.to });
-    else if (k === "home" && !["sales", "expenses", "harvest"].includes(page))
-      setF(initial());
-    else if (
-      (k === "home" && ["sales", "expenses", "harvest"].includes(page)) ||
-      ["monthly", "monthlyExpenses", "annual", "annualExpenses"].includes(k)
+    const daily = ["sales", "expenses", "harvest"].includes(page);
+    if (
+      (k === "monthly" && page === "analytics") ||
+      (["home", "analytics", "month", "generate"].includes(k) &&
+        ["monthly", "monthlyExpenses", "month", "analytics"].includes(page))
     )
+      setF({ from: f.from, to: f.to });
+    else if (["daily", "generate"].includes(k) && daily)
+      setF({ from: day, to: day });
+    else if (
+      ["monthly", "monthlyExpenses"].includes(k) ||
+      (["home", "analytics", "month"].includes(k) && daily)
+    )
+      setF(calendarMonth(day));
+    else if (["annual", "annualExpenses"].includes(k))
       setF({
-        from:
-          day.slice(0, k.startsWith("annual") ? 4 : 7) +
-          (k.startsWith("annual") ? "-01-01" : "-01"),
-        to: k.startsWith("annual")
-          ? day.slice(0, 4) + "-12-31"
-          : new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0))
-              .toISOString()
-              .slice(0, 10),
+        from: day.slice(0, 4) + "-01-01",
+        to: day.slice(0, 4) + "-12-31",
       });
+    else if (k === "home") setF(initial());
     else if (["weekly", "daily", "month", "year"].includes(k)) {
       const [from, to] = range(
         (
@@ -225,7 +293,11 @@ export default function Workspace() {
       setF({ from, to });
     }
   }
-  async function run(b: any, quiet = false) {
+  async function run(
+    b: any,
+    quiet = false,
+    onFailure?: (reason: string) => void,
+  ) {
     try {
       const r = await post({ ...b, revision: rev.current });
       const a = await r.json();
@@ -244,6 +316,7 @@ export default function Workspace() {
       }
       return a;
     } catch (e: any) {
+      onFailure?.(e.message);
       notify(e.message);
       return null;
     }
@@ -386,7 +459,7 @@ export default function Workspace() {
       all[k].some((x) => x.date === today()) &&
       !state.history.some((h: any) => h.lockKey === k + ":" + today())
     )
-      alerts.push(["Draft · " + names[k], k]);
+      alerts.push(["Posted today · Not finalized · " + names[k], k]);
   const options = Object.keys(titles)
     .filter((x) => !["receivables", "payables"].includes(x))
     .filter(

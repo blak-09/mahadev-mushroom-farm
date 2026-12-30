@@ -24,6 +24,7 @@ module.exports = async function testGrid(origin, name, password) {
     page.setDefaultTimeout(60000);
     page.on("pageerror", (e) => console.log("Browser error", step, e.name));
     page.on("response", (r) => {
+      if (r.status() >= 400) console.log("Browser status", step, r.status());
       if (r.url().includes("?ledger"))
         console.log("Book response", step, r.status());
     });
@@ -32,7 +33,7 @@ module.exports = async function testGrid(origin, name, password) {
         ? route.continue()
         : route.abort(),
     );
-    await page.goto(origin, { waitUntil: "domcontentloaded" });
+    await page.goto(origin, { waitUntil: "networkidle" });
     step = "credentials";
     const click = (label) =>
       page.getByRole("button", { name: label, exact: true }).first().click();
@@ -330,6 +331,142 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Backdated draft, posted reload, Excel amount, PDF download, monthly and dashboard totals verified.",
     );
+
+    step = "November sales stock setup";
+    await page.evaluate(async () => {
+      const date = "2026-11-10",
+        batch = "TestNov",
+        item = "Synthetic produce",
+        stage = "First";
+      for (const [k, row] of [
+        [
+          "batches",
+          {
+            name: batch,
+            item,
+            room: "Synthetic Room",
+            stage,
+            date,
+            status: "Ready for Harvest",
+          },
+        ],
+        ["harvest", { batch, item, stage, date, gross: "10", waste: "0" }],
+      ]) {
+        const { revision } = await (await fetch("/api/farm")).json();
+        const res = await fetch("/api/farm", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            revision,
+            action: "save",
+            k,
+            rows: [{ id: crypto.randomUUID(), ...row }],
+          }),
+        });
+        if (!res.ok) throw Error(k);
+      }
+    });
+    await page.reload();
+    await click("Daily Sales");
+    await input("Report date", "2026-11-10");
+    const cell = (i, j) => page.locator('[data-pos="' + i + "-" + j + '"]');
+    const sale = async (i, qty) => {
+      await cell(i, 0).fill("TestNov");
+      await cell(i, 3).fill("Test buyer");
+      await cell(i, 7).fill(qty);
+      await cell(i, 8).fill("100");
+    };
+    step = "stock rejection before first sale";
+    await sale(0, "11");
+    await click("Save");
+    await page
+      .getByRole("alert")
+      .filter({ hasText: "registered customer" })
+      .waitFor({ timeout: 6000 });
+    step = "register buyer and preserve edits";
+    await click("Register buyer");
+    await page
+      .getByRole("button", { name: "Register buyer", exact: true })
+      .waitFor({ state: "hidden", timeout: 8000 });
+    assert.equal(await cell(0, 7).inputValue(), "11");
+    step = "stock rejection";
+    await click("Save");
+    await page
+      .locator(".save-issue")
+      .first()
+      .filter({ hasText: "Insufficient verified stock" })
+      .waitFor({ timeout: 10000 });
+    await page.getByText(/0 posted ·/).waitFor();
+    step = "first sale";
+    await sale(0, "2");
+    await click("Save");
+    await page
+      .locator(".sheet")
+      .getByText(/1 posted ·/)
+      .waitFor({ timeout: 8000 });
+    step = "second sale";
+    await sale(1, "3");
+    await click("Save");
+    await page.getByText(/2 posted ·/).waitFor({ timeout: 8000 });
+    console.log("Two successive November sales posted.");
+    const book = new (require("exceljs").Workbook)();
+    await book.xlsx.load(await take("Excel"));
+    assert.deepEqual(
+      [3, 4]
+        .map((i) => book.worksheets[0].getRow(i).getCell(10).value)
+        .map((v) => v?.result ?? v)
+        .sort(),
+      [200, 300],
+    );
+    assert.equal(
+      (await take("Download PDF")).subarray(0, 4).toString(),
+      "%PDF",
+    );
+    step = "November monthly sales";
+    await click("Monthly Sales");
+    await page
+      .locator("table.monthly tr")
+      .filter({ hasText: "10-11-2026" })
+      .filter({ hasText: "500" })
+      .waitFor({ timeout: 8000 });
+    step = "November reports";
+    await click("Daily Sales");
+    await click("Reports");
+    await click("Monthly Reports");
+    await page
+      .locator("table.monthly tr")
+      .filter({ hasText: "10-11-2026" })
+      .filter({ hasText: "500" })
+      .waitFor({ timeout: 8000 });
+    await click("Daily Sales");
+    await click("View sales analytics");
+    step = "November sales analytics";
+    await page.getByText(/2 posted sales entries/).waitFor({ timeout: 8000 });
+    await page
+      .locator(".insight-cards")
+      .filter({ hasText: "500" })
+      .waitFor({ timeout: 8000 });
+    assert.equal((await take("Sales PDF")).subarray(0, 4).toString(), "%PDF");
+    const monthBook = new (require("exceljs").Workbook)();
+    await monthBook.xlsx.load(await take("Sales Excel"));
+    assert(monthBook.worksheets[0].getRow(3).values.includes(500));
+    step = "sales history after reload";
+    await page.reload();
+    await page.getByLabel("Months with entries").selectOption("2026-11");
+    await page
+      .locator(".kpi")
+      .filter({ hasText: "Total Sales" })
+      .filter({ hasText: "500" })
+      .waitFor({ timeout: 8000 });
+    await click("Administration");
+    await click("System Monitoring");
+    await page
+      .getByText(/2 posted entries · Latest sale date 10-11-2026/)
+      .waitFor({ timeout: 8000 });
+    console.log(
+      "November sales exports, dashboard, monitoring, analytics and monthly rollup verified.",
+    );
+    await click("Daily Sales");
     step = "mobile";
 
     await page.setViewportSize({ width: 390, height: 844 });

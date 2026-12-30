@@ -11,6 +11,7 @@ import {
 import { ArrowUpRight, RefreshCw, Activity } from "lucide-react";
 import {
   fmt,
+  sum,
   money,
   num,
   known,
@@ -113,7 +114,11 @@ function Plot({
   );
 }
 export function Analytics() {
-  const { f, raw, go } = useFarm();
+  const { f, raw, go, download, state } = useFarm();
+  const sales = raw.sales.filter((r) => r.date >= f.from && r.date <= f.to);
+  const draftDays = ((state.draftDays as string[]) || []).filter(
+    (d) => d.startsWith("sales:") && d.slice(6) >= f.from && d.slice(6) <= f.to,
+  );
   const [monthly, setMonth] = useState(false),
     [flow, setFlow] = useState(false),
     [budget, plan] = useState("");
@@ -144,6 +149,46 @@ export function Analytics() {
         <p role="alert">Choose a valid start and end date.</p>
       ) : (
         <>
+          <div className="actions panel">
+            <strong>
+              {sales.length} posted sales entries ·{" "}
+              {new Set(sales.map((r) => r.date)).size} trading days ·{" "}
+              {sum(sales, "qty")} kg
+            </strong>
+            <span>
+              {fmt(f.from)} – {fmt(f.to)}
+            </span>
+            {draftDays.length > 0 && (
+              <small>
+                Unposted edits on {draftDays.length} sales dates are excluded.
+              </small>
+            )}
+            {!sales.length && (
+              <small>
+                Check Months with entries or review drafts in Daily Sales.
+              </small>
+            )}
+            <button onClick={() => go("monthly")}>Monthly Sales report</button>
+            <button
+              disabled={!sales.length}
+              onClick={() =>
+                download("monthly", { filter: { from: f.from, to: f.to } })
+              }
+            >
+              Sales Excel
+            </button>
+            <button
+              disabled={!sales.length}
+              onClick={() =>
+                download("monthly", {
+                  filter: { from: f.from, to: f.to },
+                  directPDF: true,
+                })
+              }
+            >
+              Sales PDF
+            </button>
+          </div>
           <Cards
             items={[
               [
@@ -448,7 +493,7 @@ function Rankings({ ranked }: { ranked: Ranking }) {
 
 type Status = ReturnType<typeof snapshot> & { databaseMs: number };
 export function Health() {
-  const { raw, c, admin, go, state } = useFarm();
+  const { raw, c, admin, go, state, setDay } = useFarm();
   const [tick, check] = useState(0),
     [status, set] = useState<Status>(),
     [error, fail] = useState("");
@@ -530,6 +575,39 @@ export function Health() {
           Check again
         </button>
       </div>
+      <section className="panel">
+        <h3>Sales posting</h3>
+        <p>
+          {raw.sales.length} posted entries · Latest sale date{" "}
+          {fmt(
+            raw.sales
+              .map((r) => r.date)
+              .sort()
+              .at(-1) || "",
+          ) || "—"}
+        </p>
+        <p>
+          Your unposted sales drafts ·{" "}
+          {state.draftDays.filter((d: string) => d.startsWith("sales:")).length}
+        </p>
+        <div className="actions">
+          {(state.draftDays as string[])
+            .filter((d) => d.startsWith("sales:"))
+            .sort()
+            .reverse()
+            .map((d) => (
+              <button
+                key={d}
+                onClick={() => {
+                  setDay(d.slice(6));
+                  go("sales");
+                }}
+              >
+                Review {fmt(d.slice(6))}
+              </button>
+            ))}
+        </div>
+      </section>
       {error ? (
         <p className="panel" role="alert">
           {error}
