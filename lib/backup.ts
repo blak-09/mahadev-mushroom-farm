@@ -49,6 +49,13 @@ export function validateTables(data: any) {
       (r: any) =>
         r.id !== "farm" &&
         !/^finance:(period|bank:[a-f0-9-]{36})$/.test(r.id) &&
+        !/^ops:(profile|asset:[A-Z0-9][A-Z0-9_-]{0,31}|(budget|tax):[a-f0-9]{64})$/.test(
+          r.id,
+        ) &&
+        !/^hr:pay:\d{4}-\d{2}:[A-Z0-9][A-Z0-9_-]{0,31}$/.test(r.id) &&
+        !/^hr:(employee|day:\d{4}-\d{2}-\d{2}):[A-Z0-9][A-Z0-9_-]{0,31}$/.test(
+          r.id,
+        ) &&
         !/^ledger:(chart|JV-\d{8})$/.test(r.id) &&
         !/^(stock|harvest|batch|expense|sale|account|payment|customer|supplier)-detail:[a-f0-9-]{36}$/i.test(
           r.id,
@@ -105,6 +112,8 @@ export async function replaceArchive(
                 { id: { startsWith: "expense-detail:" } },
                 { id: { startsWith: "ledger:" } },
                 { id: { startsWith: "finance:" } },
+                { id: { startsWith: "hr:" } },
+                { id: { startsWith: "ops:" } },
                 { id: "farm" },
                 { id: { startsWith: "draft:" } },
               ],

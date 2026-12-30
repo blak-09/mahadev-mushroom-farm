@@ -1,4 +1,13 @@
 import { snapshot } from "./monitor";
+import {
+  manage,
+  readManagement,
+  readTax,
+  guardDocument,
+} from "./management-store";
+import { workforce, changeWorkforce } from "./workforce";
+import { savePayDraft } from "./payroll";
+import { payrollPost } from "./payroll-post";
 import { statementNames, statementTable } from "./statement-export";
 import {
   readPeriod,
@@ -205,6 +214,8 @@ export function farmHandlers(
       id = q.get("id") || "",
       admin = u.role === "Administrator";
     const selectors = [
+      "taxMonth",
+      "workforce",
       "health",
       "ledger",
       "page",
@@ -216,6 +227,41 @@ export function farmHandlers(
       "backup",
     ].filter((k) => q.has(k));
     if (selectors.length > 1) throw new Denied(400, "Choose one resource");
+    if (q.has("taxMonth")) {
+      authorize(u, "manage");
+      return db.$transaction(
+        async (t) => {
+          if (q.get("revision") !== String(await revision(t)))
+            throw new Denied(409, "Refresh before opening tax entries");
+          return json({
+            actor: u.id,
+            rows: await readTax(t, q.get("taxMonth")!),
+          });
+        },
+        { isolationLevel: "RepeatableRead", timeout: 30000 },
+      );
+    }
+    if (q.has("workforce")) {
+      authorize(u, "workforce");
+      return db.$transaction(
+        async (t) => {
+          if (q.get("revision") !== String(await revision(t)))
+            throw new Denied(409, "Refresh before opening employee records");
+          return json({
+            ...(await workforce(t, q.get("workforce") || "")),
+            drafts: (
+              await t.settings.findMany({
+                where: {
+                  id: { startsWith: "hr:pay:" + q.get("workforce") + ":" },
+                },
+              })
+            ).map((r) => r.value),
+            actor: u.id,
+          });
+        },
+        { isolationLevel: "RepeatableRead", timeout: 30000 },
+      );
+    }
     if (q.has("health")) {
       authorize(u, "health");
       const start = performance.now();
@@ -332,6 +378,8 @@ export function farmHandlers(
                           { id: { startsWith: "expense-detail:" } },
                           { id: { startsWith: "ledger:" } },
                           { id: { startsWith: "finance:" } },
+                          { id: { startsWith: "hr:" } },
+                          { id: { startsWith: "ops:" } },
                           { id: "farm" },
                           { id: { startsWith: "draft:" } },
                         ],
@@ -385,6 +433,7 @@ export function farmHandlers(
           ...(await initialPages(t, u)),
           config: await config(t),
           period: u.role === "Viewer" ? undefined : await readPeriod(t),
+          management: admin ? await readManagement(t) : undefined,
           revision: await revision(t),
           logs: !admin
             ? []
@@ -422,6 +471,12 @@ export function farmHandlers(
         "countStock",
         "period",
         "bankMatch",
+        "employee",
+        "attendance",
+        "payDraft",
+        "approvePay",
+        "payBalance",
+        "manage",
         "chart",
         "journal",
         "reverse",
@@ -622,7 +677,38 @@ export function farmHandlers(
             target = String(k || id || action),
             result: any = {};
           const period = await readPeriod(t);
-          if (action === "period") {
+          if (action === "manage") {
+            ({ before, after, target } = await manage(
+              t,
+              b.kind,
+              b.entry,
+              period,
+              u.name,
+              ["asset", "tax"].includes(b.kind) ? await read(t) : {},
+            ));
+          } else if (action === "employee" || action === "attendance") {
+            ({ before, after, target } = await changeWorkforce(
+              t,
+              action,
+              b.entry,
+              period,
+              b.editing === true,
+            ));
+          } else if (action === "approvePay" || action === "payBalance") {
+            ({ before, after, target } = await payrollPost(
+              t,
+              action,
+              b.entry,
+              period,
+              u.name,
+            ));
+          } else if (action === "payDraft") {
+            ({ before, after, target } = await savePayDraft(
+              t,
+              b.entry,
+              period,
+            ));
+          } else if (action === "period") {
             const { value, reason } = periodChange(b.entry);
             if (value.through > period.through) {
               const pending = differences(await readBooks(t), await read(t));
@@ -748,6 +834,7 @@ export function farmHandlers(
               );
               seen.add(input.id);
               const old = byId.get(input.id);
+              if (old && invoice) await guardDocument(t, k, old.id);
               check(
                 !old?.counted &&
                   !old?.purchase &&

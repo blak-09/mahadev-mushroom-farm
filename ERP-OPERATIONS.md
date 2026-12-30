@@ -129,6 +129,31 @@ Check unposted sources, stock costs, reconciliation and trial balance before clo
 
 Period configuration and bank history use existing Settings records. Backups created before this release lack these records. Take a fresh encrypted backup after configuration and verify recovery on an isolated instance.
 
+## Phase 6 employee and attendance workflow
+
+Administrators can open Human Resources. Employee profiles are separate from the older expense dropdown. Register a stable employee ID, name, joining date, department, designation, employment type and salary basis. Mark departing staff inactive to retain their history. Inactive staff cannot receive new attendance marks.
+
+Choose a date in Attendance. Enter regular hours separately from overtime. Absent and Leave record zero hours. Edit an existing mark to correct a day. The monthly table counts only marked days. A date on or before the financial lock is read-only.
+
+Payroll saves a draft per employee and month. Daily wages use one unit per present day and half a unit per half day. Hourly wages use regular hours. Monthly staff require the applicable basic salary for that month. Enter any proration yourself. Review paid leave, overtime, bonuses, advances, deductions and amounts already paid before saving. The worksheet uses the current profile rate for daily and hourly staff. Reopen earlier drafts to compare the last saved totals with a fresh calculation after attendance or rate changes.
+
+Saving a payroll draft does not issue a payment, approve payroll or create a journal. Keep employee details and encrypted backups private.
+
+### Approve and settle payroll
+
+1. Check the saved draft against attendance, the salary agreement, recorded advances and any payments already entered in the books. Do not post a duplicate salary expense or payment. An advance recovered through payroll must already have been recorded as a debit to Staff advances.
+2. Open Review draft. Choose the posting date in the pay month and the account used for any amount already paid. Review the confirmation carefully. Approval locks that employee’s attendance for the entire month, including unmarked dates. Approve only after all dates are reviewed.
+3. Approval debits Payroll expense for gross pay. Credits go to Payroll payable for the pending amount, Staff advances for advances recovered, Payroll deductions payable for deductions and the selected cash or bank account for payments. The journal uses a payroll reference without an employee name. Administrators can trace it from the payroll worksheet.
+4. Use View approved pay to record a later payment against the pending amount. Each payment debits Payroll payable and credits the chosen cash or bank account. No money moves outside the application. Reconcile deductions separately. Approved payroll has no one-click undo. Consult the accountant about corrections before posting a separate adjustment.
+
+### Assets, budgets and tax records
+
+Administrators can open Management. These registers use the existing Settings storage and encrypted backup. No database migration is required.
+
+- **Assets** — Enter the original cost, residual value, useful life and prior depreciation. Optionally select an existing capital expense with matching date, supplier and cost. A linked expense is protected against editing. Each depreciation event represents one month. Straight line divides depreciable cost by the useful life in months. Reducing balance uses the annual percentage divided by twelve against the current value. The final scheduled entry consumes the remaining depreciable amount. The register limits entries to one per month and does not fill gaps. Record maintenance and the next service date to receive reminders seven days ahead. Disposal sets the registered book value to zero and retains history. These events are register entries only. Post financial entries separately after review.
+- **Budgets** — Approve a monthly plan or an annual plan starting in the configured first financial month. The category and department filters apply together when both are filled. Approving another plan for the same period and filters updates the plan and preserves the audit event. Actual spending includes posted expense rows, purchases, negative returns and approved gross payroll under Salary. Payments are excluded to prevent double counting. Overlapping plans are independent.
+- **Tax Management** — Have the company accountant verify the GSTIN, rates and TDS treatment before production use. Enter only reviewed rates. Classify posted sales and purchase or expense lines by month. The split assumes the recorded amount already includes tax. Use Exempt or Non-taxable where applicable. Enter TDS as a positive amount with a reference. Credit notes reverse the sign. Totals cover classified lines only. Unlink a classification with a reason before correcting its source document, then classify it again. This register does not calculate filing obligations, validate government registrations, change invoice totals or file returns.
+
 ## Remaining work
 
-Verify each release against its local test record. Later phases cover management, reporting and security. The trial balance covers posted entries only. No production valuation was posted during local testing. See ERP-AUDIT.md for the sequence and release gates.
+Verify each release against its local test record. Phase 7 covers reporting and security. The trial balance covers posted entries only. No production valuation was posted during local testing. See ERP-AUDIT.md for the sequence and release gates.

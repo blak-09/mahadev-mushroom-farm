@@ -36,6 +36,10 @@ export type Journal = Entry & {
 };
 export type Books = { chart: Account[]; journals: Journal[] };
 const controls: [string, string, number][] = [
+  ["HR-WAGE", "Payroll expense", 5],
+  ["HR-PAY", "Payroll payable", 1],
+  ["HR-ADV", "Staff advances", 0],
+  ["HR-DUE", "Payroll deductions payable", 1],
   ["1000", "Cash", 0],
   ["1010", "Bank including UPI", 0],
   ["1020", "Other payment clearing", 0],
@@ -148,7 +152,7 @@ export function balanced(lines: Line[]) {
   }
   check(balance.eq(0), "Debits and credits must match");
 }
-function post(b: Books, e: Entry, author: string, reverses = "") {
+export function post(b: Books, e: Entry, author: string, reverses = "") {
   date.parse(e.date);
   balanced(e.lines);
   for (const l of e.lines)
@@ -377,7 +381,7 @@ export function sources(d: Data, openingDate = today(), only?: Set<string>) {
 function active(b: Books) {
   const map = new Map<string, Journal>();
   for (const j of b.journals)
-    if (!j.source.startsWith("manual:")) {
+    if (!j.source.startsWith("manual:") && !j.source.startsWith("payroll:")) {
       if (j.reverses) map.delete(j.source);
       else map.set(j.source, j);
     }

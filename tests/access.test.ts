@@ -108,6 +108,35 @@ function fixture(who: Actor | null) {
   }
   return { send, writes, fake };
 }
+test("employee and attendance data require administrator access and current revision", async () => {
+  for (const who of [null, staff, viewer]) {
+    const { send, writes } = fixture(who);
+    const expected = who ? 403 : 401;
+    assert.equal(
+      (await send("?workforce=2020-01&revision=0")).status,
+      expected,
+    );
+    assert.equal((await send("?taxMonth=2020-01&revision=0")).status, expected);
+    for (const action of [
+      "attendance",
+      "employee",
+      "payDraft",
+      "approvePay",
+      "payBalance",
+      "manage",
+    ])
+      assert.equal((await send("", { action, revision: 0 })).status, expected);
+    assert.equal(writes.length, 0);
+  }
+  const { send } = fixture(admin);
+  assert.equal((await send("?workforce=2020-01&revision=0")).status, 200);
+  assert.equal((await send("?workforce=2020-01&revision=1")).status, 409);
+  assert.equal((await send("?workforce=2020-13&revision=0")).status, 400);
+  assert.equal(
+    (await send("", { action: "employee", revision: 1 })).status,
+    409,
+  );
+});
 test("period, bank and statement endpoints enforce roles and snapshot revisions", async () => {
   const entry = { month: 1, through: "", reason: "Synthetic fiscal year" };
   const filter = { from: "2027-01-01", to: "2027-01-31" };

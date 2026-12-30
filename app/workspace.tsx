@@ -43,6 +43,9 @@ import {
 import { metrics } from "../lib/reports";
 import { Context, post, saveUrl, useFarm } from "./context";
 import { Accounting } from "./accounting";
+import { WorkforcePanel } from "./workforce";
+import { ManagementPanel } from "./management";
+import { managementAlerts } from "../lib/management";
 import { Transactions } from "./transactions";
 import Outstanding from "./outstanding";
 import { Analytics, Health } from "./insights";
@@ -555,6 +558,8 @@ export default function Workspace() {
     all = enrich(raw),
     m = metrics(all);
   const alerts: string[][] = [];
+  if (admin && state.management)
+    alerts.push(...managementAlerts(state.management, raw));
   for (const r of [...all.sales, ...all.expenses])
     if (+r.pending > 0)
       alerts.push([
@@ -602,6 +607,12 @@ export default function Workspace() {
         admin ||
         ![
           "health",
+          "employees",
+          "attendance",
+          "payroll",
+          "assets",
+          "budgets",
+          "taxes",
           "users",
           "backup",
           "settings",
@@ -681,43 +692,45 @@ export default function Workspace() {
             >
               <ChartNoAxesCombined /> Business Analytics
             </button>
-            {groups.map(([title, Icon, keys], i) => (
-              <div key={i}>
-                <button
-                  className="groupTitle"
-                  onClick={() =>
-                    expand(
-                      open.includes(i)
-                        ? open.filter((x) => x !== i)
-                        : [...open, i],
-                    )
-                  }
-                >
-                  <Icon />
-                  {title}
-                  <ChevronDown
-                    style={{
-                      transform: open.includes(i) ? "" : "rotate(-90deg)",
-                    }}
-                  />
-                </button>
-                {open.includes(i) && (
-                  <div className="navlist">
-                    {keys
-                      .filter((k) => options.includes(k))
-                      .map((k) => (
-                        <button
-                          key={k}
-                          className={page === k ? "active" : ""}
-                          onClick={() => go(k)}
-                        >
-                          {titles[k]}
-                        </button>
-                      ))}
-                  </div>
-                )}
-              </div>
-            ))}
+            {groups.map(([title, Icon, keys], i) =>
+              !keys.some((k) => options.includes(k)) ? null : (
+                <div key={i}>
+                  <button
+                    className="groupTitle"
+                    onClick={() =>
+                      expand(
+                        open.includes(i)
+                          ? open.filter((x) => x !== i)
+                          : [...open, i],
+                      )
+                    }
+                  >
+                    <Icon />
+                    {title}
+                    <ChevronDown
+                      style={{
+                        transform: open.includes(i) ? "" : "rotate(-90deg)",
+                      }}
+                    />
+                  </button>
+                  {open.includes(i) && (
+                    <div className="navlist">
+                      {keys
+                        .filter((k) => options.includes(k))
+                        .map((k) => (
+                          <button
+                            key={k}
+                            className={page === k ? "active" : ""}
+                            onClick={() => go(k)}
+                          >
+                            {titles[k]}
+                          </button>
+                        ))}
+                    </div>
+                  )}
+                </div>
+              ),
+            )}
           </nav>
           <div className="profile">
             <b>{user.name[0].toUpperCase()}</b>
@@ -842,6 +855,11 @@ export default function Workspace() {
               <Analytics />
             ) : page === "health" && admin ? (
               <Health />
+            ) : admin &&
+              ["employees", "attendance", "payroll"].includes(page) ? (
+              <WorkforcePanel key={page} />
+            ) : admin && ["assets", "budgets", "taxes"].includes(page) ? (
+              <ManagementPanel key={page} />
             ) : [
                 "chart",
                 "journals",

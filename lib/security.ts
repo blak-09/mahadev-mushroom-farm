@@ -150,6 +150,13 @@ export function authorize(u: Actor | null, action: string) {
     "finalize",
   ];
   const restricted = [
+    "workforce",
+    "employee",
+    "attendance",
+    "payDraft",
+    "approvePay",
+    "payBalance",
+    "manage",
     "health",
     "countStock",
     "chart",

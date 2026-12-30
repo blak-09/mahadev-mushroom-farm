@@ -4,11 +4,19 @@ import {
   Wallet,
   ChartNoAxesCombined,
   Settings,
+  Users,
+  BriefcaseBusiness,
 } from "lucide-react";
 import { names, Row } from "../lib/farm";
 export const titles: Row = {
   ...names,
   analytics: "Business Analytics",
+  employees: "Employees",
+  attendance: "Attendance",
+  payroll: "Payroll",
+  assets: "Asset Management",
+  budgets: "Budgets",
+  taxes: "Tax Management",
   health: "System Monitoring",
   chart: "Chart of Accounts",
   journals: "Journal Entries",
@@ -102,6 +110,8 @@ export const groups: [string, any, string[]][] = [
       "periods",
     ],
   ],
+  ["Human Resources", Users, ["employees", "attendance", "payroll"]],
+  ["Management", BriefcaseBusiness, ["assets", "budgets", "taxes"]],
   [
     "Reports",
     ChartNoAxesCombined,

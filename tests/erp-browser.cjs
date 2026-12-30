@@ -43,6 +43,148 @@ module.exports = async function testGrid(origin, name, password) {
     await click("Sign in");
     step = "workspace";
     await page.locator("nav").waitFor();
+    step = "employee";
+    await click("Human Resources");
+    await click("Employees");
+    await click("Add employee");
+    for (const [label, value] of [
+      ["Employee ID", "HR-01"],
+      ["Employee name", "Synthetic worker"],
+      ["Department", "Packing"],
+      ["Designation", "Assistant"],
+      ["Joining date", "2020-01-01"],
+      ["Salary or rate (INR)", "500.25"],
+    ]) {
+      await page.getByLabel(label, { exact: true }).fill(value);
+    }
+    await page.getByLabel("Employment type").selectOption("Daily wage");
+    await page.getByLabel("Salary type").selectOption("Daily");
+    await click("Save employee");
+    await page
+      .getByText("Synthetic worker", { exact: true })
+      .waitFor({ timeout: 10000 });
+    step = "attendance";
+    await click("Attendance");
+    await click("Mark attendance");
+    await page.getByLabel("Working hours", { exact: true }).fill("7.5");
+    await page.getByLabel("Overtime hours", { exact: true }).fill("1.25");
+    await click("Save attendance");
+    const monthly = page.getByRole("table", { name: "Monthly attendance" });
+    await monthly
+      .getByText("7.50", { exact: true })
+      .waitFor({ timeout: 10000 });
+    await click("Edit");
+    await page.getByLabel("Attendance status").selectOption("Half Day");
+    await page.getByLabel("Working hours", { exact: true }).fill("3.75");
+    await click("Save attendance");
+    await monthly
+      .getByText("3.75", { exact: true })
+      .waitFor({ timeout: 10000 });
+    await page.reload();
+    await click("Human Resources");
+    await click("Attendance");
+    await monthly
+      .getByText("3.75", { exact: true })
+      .waitFor({ timeout: 10000 });
+    assert.deepEqual(await monthly.locator("tbody td").allTextContents(), [
+      "HR-01",
+      "Synthetic worker",
+      "0",
+      "0",
+      "1",
+      "0",
+      "3.75",
+      "1.25",
+    ]);
+    console.log(
+      "Employee creation, attendance correction, monthly totals and reload verified.",
+    );
+    step = "payroll worksheet";
+    await click("Payroll");
+    await click("Calculate pay");
+    await page.getByLabel("Overtime rate per hour").fill("100");
+    await page.getByLabel("Advance recovered").fill("10");
+    await page.getByLabel("Amount paid").fill("100");
+    await page
+      .getByText(/Net pay ₹365.13 · Pending ₹265.13/)
+      .waitFor({ timeout: 10000 });
+    await click("Save payroll draft");
+    await page
+      .getByText("Review draft", { exact: true })
+      .waitFor({ timeout: 10000 });
+    await page.reload();
+    await click("Human Resources");
+    await click("Payroll");
+    await click("Review draft");
+    await page
+      .getByText(/Last saved net ₹365.13 · Last saved pending ₹265.13/)
+      .waitFor({ timeout: 10000 });
+    step = "approve payroll";
+    const confirmAction = async (label) => {
+      page.once("dialog", (d) => d.accept());
+      await click(label);
+    };
+    const field = (label, value) =>
+      page.getByLabel(label, { exact: true }).fill(value);
+    await page
+      .getByRole("combobox", { name: "Payment account", exact: true })
+      .selectOption("1000", { timeout: 10000 });
+    await confirmAction("Approve payroll");
+    await click("View approved pay");
+    step = "settle payroll";
+    await field("Payment amount", "265.13");
+    await page
+      .getByRole("combobox", { name: "Payment account", exact: true })
+      .selectOption("1000", { timeout: 10000 });
+    await confirmAction("Record payroll payment");
+    await page
+      .getByRole("cell", { name: "₹0", exact: true })
+      .waitFor({ timeout: 15000 });
+    await click("View approved pay");
+    await page
+      .getByText(/Paid ₹365.13 · Pending ₹0/)
+      .waitFor({ timeout: 10000 });
+    await click("Close worksheet");
+    await click("Attendance");
+    await page
+      .getByRole("cell", { name: "Payroll approved" })
+      .waitFor({ timeout: 18000 });
+    step = "department budget";
+    await click("Management");
+    await click("Budgets");
+    await field("Department", "Packing");
+    await field("Planned amount", "100");
+    await confirmAction("Approve budget");
+    await page
+      .getByText("Over budget", { exact: true })
+      .first()
+      .waitFor({ timeout: 12000 });
+    step = "asset";
+    await click("Asset Management");
+    await click("Register asset");
+    for (const [label, v] of [
+      ["Asset ID", "EQ-01"],
+      ["Asset name", "Synthetic unit"],
+      ["Supplier", "Fixture vendor"],
+      ["Purchase date", "2021-01-01"],
+      ["Purchase cost", "1200"],
+      ["Useful life in years", "1"],
+    ])
+      await field(label, v);
+    await click("Save asset");
+    await click("View asset");
+    await page.getByLabel("Event type").selectOption("Depreciation");
+    await field("Reason or reference", "First month");
+    await confirmAction("Record depreciation");
+    await page
+      .getByRole("cell", { name: "₹1,100", exact: true })
+      .waitFor({ timeout: 12000 });
+    console.log(
+      "Payroll approval, full settlement, budget warning and asset depreciation verified.",
+    );
+    console.log(
+      "Payroll draft computation, persistence and reopening verified.",
+    );
     step = "sales";
     await click("Daily Sales");
     await page.locator("table.sales").waitFor();
@@ -161,6 +303,36 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Browser purchase, supplier payment and receipts screen verified.",
     );
+    step = "tax settings";
+    if (
+      !(await page
+        .getByRole("button", { name: "Tax Management", exact: true })
+        .isVisible())
+    )
+      await click("Management");
+    await click("Tax Management");
+    await field("Reviewed GST rates (%) separated by commas", "5,12");
+    await field("Reviewed by", "Synthetic reviewer");
+    await confirmAction("Save reviewed tax settings");
+    await page
+      .getByRole("combobox", { name: "Register", exact: true })
+      .selectOption("Purchases");
+    await page.getByLabel("Invoice line").waitFor({ timeout: 18000 });
+    const opt = await page
+      .getByLabel("Invoice line")
+      .locator("option")
+      .filter({ hasText: "Browser material" })
+      .first()
+      .getAttribute("value");
+    await page.getByLabel("Invoice line").selectOption(opt);
+    await page.getByLabel("Tax treatment").selectOption("Exempt");
+    await confirmAction("Save tax record");
+    await page
+      .getByRole("cell", { name: "Exempt", exact: true })
+      .waitFor({ timeout: 18000 });
+    console.log(
+      "Reviewed tax settings and exempt purchase classification verified.",
+    );
     step = "business analytics";
     await click("Business Analytics");
     await click("Monthly");
@@ -265,56 +437,91 @@ module.exports = async function testGrid(origin, name, password) {
     console.log(
       "Browser chart, linked journals, inventory ledger and trial balance verified.",
     );
-    for(const title of ["Profit & Loss","Balance Sheet","Cash Flow"]){
-      step=title;
+    for (const title of ["Profit & Loss", "Balance Sheet", "Cash Flow"]) {
+      step = title;
       await click(title);
-      await page.getByText("Amount (INR)",{exact:true}).waitFor({timeout:12000});
-      for(const type of ["PDF","Excel"]){
-        step=title+" "+type;
-        const [file]=await Promise.all([page.waitForEvent("download",{timeout:18000}),click("Download "+type)]);
-        const chunks=[];
-        for await(const c of await file.createReadStream())chunks.push(c);
-        const bytes=Buffer.concat(chunks);
-        if(type==="PDF")assert.equal(bytes.subarray(0,4).toString(),"%PDF");
-        else{
-          const book=new (require("exceljs").Workbook)();
+      await page
+        .getByText("Amount (INR)", { exact: true })
+        .waitFor({ timeout: 12000 });
+      for (const type of ["PDF", "Excel"]) {
+        step = title + " " + type;
+        const [file] = await Promise.all([
+          page.waitForEvent("download", { timeout: 18000 }),
+          click("Download " + type),
+        ]);
+        const chunks = [];
+        for await (const c of await file.createReadStream()) chunks.push(c);
+        const bytes = Buffer.concat(chunks);
+        if (type === "PDF")
+          assert.equal(bytes.subarray(0, 4).toString(), "%PDF");
+        else {
+          const book = new (require("exceljs").Workbook)();
           await book.xlsx.load(bytes);
-          const sheet=book.worksheets[0];
-          assert.equal(sheet.name,title);
-          assert.equal(typeof sheet.getCell("B3").value,"number");
-          if(title!=="Profit & Loss"){
-            const diff=sheet.getRows(3,sheet.rowCount-2).find(row=>/difference/i.test(row.getCell(1).text));
-            assert.equal(diff.getCell(2).value,0);
+          const sheet = book.worksheets[0];
+          assert.equal(sheet.name, title);
+          assert.equal(typeof sheet.getCell("B3").value, "number");
+          if (title !== "Profit & Loss") {
+            const diff = sheet
+              .getRows(3, sheet.rowCount - 2)
+              .find((row) => /difference/i.test(row.getCell(1).text));
+            assert.equal(diff.getCell(2).value, 0);
           }
         }
       }
     }
-    step="bank match";
+    step = "bank match";
     await click("Bank Reconciliation");
-    await page.getByRole("row").filter({hasText:"BROWSER-JV"}).getByRole("checkbox").check();
-    const expected=(await page.getByText(/Book closing .*Expected statement/).innerText()).split("Expected statement").pop().replace(/[^0-9.-]/g,"");
-    await input("Statement closing balance (INR)",expected);
+    await page
+      .getByRole("row")
+      .filter({ hasText: "BROWSER-JV" })
+      .getByRole("checkbox")
+      .check();
+    const expected = (
+      await page.getByText(/Book closing .*Expected statement/).innerText()
+    )
+      .split("Expected statement")
+      .pop()
+      .replace(/[^0-9.-]/g, "");
+    await input("Statement closing balance (INR)", expected);
     await click("Save reconciliation");
-    await page.locator("summary").filter({hasText:"Matched"}).waitFor({timeout:12000});
-    step="period settings";
+    await page
+      .locator("summary")
+      .filter({ hasText: "Matched" })
+      .waitFor({ timeout: 12000 });
+    step = "period settings";
     await click("Financial Periods");
     await page.getByLabel("First month").selectOption("1");
-    await input("Lock through (clear to reopen)","2000-01-31");
-    await input("Reason for change","Synthetic period close");
-    page.once("dialog",d=>d.accept());
+    await input("Lock through (clear to reopen)", "2000-01-31");
+    await input("Reason for change", "Synthetic period close");
+    page.once("dialog", (d) => d.accept());
     await click("Save financial period");
-    await page.getByText("Locked through 31-01-2000",{exact:true}).waitFor({timeout:12000});
+    await page
+      .getByText("Locked through 31-01-2000", { exact: true })
+      .waitFor({ timeout: 12000 });
     await click("Bank Reconciliation");
-    await page.locator("summary").filter({hasText:"Matched"}).waitFor({timeout:12000});
-    assert(await page.getByRole("row").filter({hasText:"BROWSER-JV"}).getByRole("checkbox").isChecked());
+    await page
+      .locator("summary")
+      .filter({ hasText: "Matched" })
+      .waitFor({ timeout: 12000 });
+    assert(
+      await page
+        .getByRole("row")
+        .filter({ hasText: "BROWSER-JV" })
+        .getByRole("checkbox")
+        .isChecked(),
+    );
     await click("Financial Periods");
     await page.getByLabel("First month").selectOption("4");
-    await input("Lock through (clear to reopen)","");
-    await input("Reason for change","Synthetic period reopen");
-    page.once("dialog",d=>d.accept());
+    await input("Lock through (clear to reopen)", "");
+    await input("Reason for change", "Synthetic period reopen");
+    page.once("dialog", (d) => d.accept());
     await click("Save financial period");
-    await page.getByText("All periods are open",{exact:true}).waitFor({timeout:12000});
-    console.log("Three statement PDFs and spreadsheets, saved bank reconciliation, period lock and reopening verified.");
+    await page
+      .getByText("All periods are open", { exact: true })
+      .waitFor({ timeout: 12000 });
+    console.log(
+      "Three statement PDFs and spreadsheets, saved bank reconciliation, period lock and reopening verified.",
+    );
     await click("Daily Expenses");
     await page.locator("table.expenses").waitFor();
     step = "historical expense draft";

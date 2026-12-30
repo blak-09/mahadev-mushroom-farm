@@ -71,7 +71,7 @@ export async function readBooks(t: any): Promise<Books> {
   }
   return b;
 }
-async function append(t: any, entries: Journal[]) {
+export async function append(t: any, entries: Journal[]) {
   if (entries.length)
     requireOpen(await readPeriod(t), ...entries.map((e) => e.date));
   if (entries.length)
