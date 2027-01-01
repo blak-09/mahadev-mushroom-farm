@@ -232,7 +232,10 @@ module.exports = async function testGrid(origin, name, password, profile) {
     const amount = page.locator('[data-pos="0-6"]');
     await amount.pressSequentially("23.45");
     assert.equal(await amount.inputValue(), "23.45");
-    await page.locator(".sheet .bar select").first().selectOption("Operating");
+    await click("Show details");
+    await page
+      .getByLabel("Classification 3", { exact: true })
+      .selectOption("Operating");
     await page.getByLabel("Request approval").check();
     await page.getByLabel("Repeat monthly").check();
     step = "post";
@@ -251,6 +254,7 @@ module.exports = async function testGrid(origin, name, password, profile) {
     await page.locator("table.expenses").waitFor();
     assert(await amount.isDisabled());
     step = "filter and sort";
+    await click("Show details");
     await page.getByLabel("Find in sheet").fill("Browser fixture");
     await click("Filter");
     assert.equal(await page.locator("table.expenses tbody tr").count(), 1);
@@ -618,7 +622,10 @@ module.exports = async function testGrid(origin, name, password, profile) {
     await input("Category 3", "Synthetic category");
     await input("Purpose 3", "Earlier entry");
     await amount.pressSequentially("18.75");
-    await page.locator(".sheet .bar select").first().selectOption("Operating");
+    assert.equal(
+      await page.getByLabel("Classification 3", { exact: true }).count(),
+      0,
+    );
     await page
       .getByText("Draft only · Press Save to post", { exact: true })
       .waitFor();
@@ -997,15 +1004,23 @@ module.exports = async function testGrid(origin, name, password, profile) {
       await input("Category 3", "Synthetic category");
       await input("Purpose 3", "November entry");
       await amount.fill(value);
-      await click("Save");
-      await page
-        .getByText(/Row 3 · Choose an expense classification/)
-        .waitFor({ timeout: 5000 });
-      assert.equal(await amount.inputValue(), value);
-      await page.locator("[data-classification]").selectOption("Operating");
+      assert.equal(await page.getByLabel("Request approval").count(), 0);
+      if (date === "2026-11-12") {
+        await click("Show details");
+        await page
+          .getByLabel("Classification 3", { exact: true })
+          .selectOption("Other Expense");
+        await click("Template");
+      }
       await click("Save");
       await postedCount(1);
       await verifyDailyFiles("Expenses", date, Number(value));
+      await click("Show details");
+      assert.equal(
+        await page.getByLabel("Classification 3", { exact: true }).inputValue(),
+        date === "2026-11-12" ? "Other Expense" : "Operating",
+      );
+      await click("Template");
       await click("View monthly expenses");
     }
     await monthlyCheck("monthlyExpenses", 35.75, 2, true);
@@ -1016,6 +1031,16 @@ module.exports = async function testGrid(origin, name, password, profile) {
     await click("Save");
     await click("View monthly expenses");
     await monthlyCheck("monthlyExpenses", 39.75, 2);
+    await click("12-11-2026");
+    await click("Show details");
+    assert.equal(
+      await page.getByLabel("Classification 3", { exact: true }).inputValue(),
+      "Other Expense",
+    );
+    console.log(
+      "Simple expense save, default treatment and retained override verified.",
+    );
+    await click("Template");
     await click("Dashboard");
     const kpi = async (title, value) =>
       page

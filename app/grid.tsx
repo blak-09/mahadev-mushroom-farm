@@ -934,7 +934,7 @@ export function Grid() {
     if (k === "expenses") {
       for (const [row, r] of rows.entries()) {
         if (!filled(r) || !changed(r) || lockedRow(r)) continue;
-        const field = ["category", "qty", "rate", "treatment"].find(
+        const field = ["category", "qty", "rate"].find(
           (key) => !r[key]?.trim(),
         );
         if (!field) continue;
@@ -948,16 +948,22 @@ export function Grid() {
           "Row " +
             (row + 3) +
             " · " +
-            (field === "treatment"
-              ? "Choose an expense classification before saving."
-              : (cell === "amount" ? "Amount" : label[cell]) + " required."),
+            (cell === "amount" ? "Amount" : label[cell]) +
+            " required.",
         );
       }
     }
     const ids = new Set(entered.map((r) => r.id));
     if (list.some((x) => !ids.has(x.id)))
       return fail("Use the trash icon to delete saved rows.");
-    const edits = rows.filter((r) => ids.has(r.id) && changed(r));
+    // Apply the default only at posting. An empty template row must stay empty.
+    const edits = rows
+      .filter((r) => ids.has(r.id) && changed(r))
+      .map((r) =>
+        k === "expenses" && !r.treatment?.trim()
+          ? { ...r, treatment: baseline.get(r.id)?.treatment || "Operating" }
+          : r,
+      );
     if (edits.length > 4000)
       return fail("Save a maximum of 4,000 changed rows at once.");
     if (!edits.length) {
@@ -1008,9 +1014,7 @@ export function Grid() {
     if (!request) return;
     const { row, field } = request;
     const node = container.current?.querySelector<HTMLElement>(
-      compact && field === "treatment"
-        ? "[data-classification]"
-        : '[data-pos="' + row + "-" + cols.indexOf(field) + '"]',
+      '[data-pos="' + row + "-" + cols.indexOf(field) + '"]',
     );
     requestedCell.current = null;
     focus([row, Math.max(0, cols.indexOf(field))]);
@@ -1234,7 +1238,7 @@ export function Grid() {
               <Plus />
               Row
             </button>
-            {isDay && (
+            {isDay && !compact && (
               <button
                 title="Copy yesterday’s structure"
                 onClick={() => {
@@ -1254,6 +1258,7 @@ export function Grid() {
                           "address",
                           "packing",
                           "unit",
+                          "treatment",
                         ].map((x) => [x, r[x] || ""]),
                       ),
                     }));
@@ -1352,28 +1357,32 @@ export function Grid() {
               : saved || "Up to date"}
         </small>
         <span className="spacer" />
-        {isDay && edit && !periodLocked && (!lock || admin) && (
-          <button
-            disabled={dirty}
-            onClick={async () => {
-              if (
-                confirm(
-                  lock
-                    ? "Reopen this finalized report?"
-                    : "Finalize and lock this date?",
+        {isDay &&
+          (!compact || lock) &&
+          edit &&
+          !periodLocked &&
+          (!lock || admin) && (
+            <button
+              disabled={dirty}
+              onClick={async () => {
+                if (
+                  confirm(
+                    lock
+                      ? "Reopen this finalized report?"
+                      : "Finalize and lock this date?",
+                  )
                 )
-              )
-                await run(
-                  lock
-                    ? { action: "reopen", id: lock.id }
-                    : { action: "finalize", k, date: day },
-                );
-            }}
-          >
-            <LockKeyhole />
-            {lock ? "Reopen" : "Finalize"}
-          </button>
-        )}
+                  await run(
+                    lock
+                      ? { action: "reopen", id: lock.id }
+                      : { action: "finalize", k, date: day },
+                  );
+              }}
+            >
+              <LockKeyhole />
+              {lock ? "Reopen" : "Finalize"}
+            </button>
+          )}
         <button disabled={busy} onClick={() => exportSheet("excel")}>
           <Download />
           {dirty ? "Save & Excel" : "Excel"}
@@ -1384,10 +1393,12 @@ export function Grid() {
             {dirty ? "Save & download PDF" : "Download PDF"}
           </button>
         )}
-        <button disabled={busy} onClick={() => exportSheet("preview")}>
-          <FileText />
-          {dirty ? "Save & preview PDF" : "Preview PDF"}
-        </button>
+        {!compact && (
+          <button disabled={busy} onClick={() => exportSheet("preview")}>
+            <FileText />
+            {dirty ? "Save & preview PDF" : "Preview PDF"}
+          </button>
+        )}
         <button onClick={() => max(!full)} title="Full screen">
           <Maximize />
         </button>
@@ -1419,7 +1430,7 @@ export function Grid() {
       {k === "expenses" && (
         <div className="actions bar">
           <b>Day {money(sum(valid, "amount"))}</b>
-          {!locked && scheduled.length > 0 && (
+          {extra && !locked && scheduled.length > 0 && (
             <button
               onClick={() => {
                 const copies = scheduled.map((r) => ({
@@ -1428,7 +1439,6 @@ export function Grid() {
                   date: day,
                   repeat: "",
                   repeatOf: r.id,
-                  treatment: "",
                   bill: "",
                   attachment: "",
                   sourceRow: "",
@@ -1452,34 +1462,38 @@ export function Grid() {
               Prepare {scheduled.length} monthly expenses
             </button>
           )}
-          {!locked && current && !lockedRow(current) && filled(current) && (
-            <>
-              {!current.repeatOf && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={current.repeat === "Monthly"}
-                    onChange={(e) =>
-                      change(i, "repeat", e.target.checked ? "Monthly" : "")
-                    }
-                  />{" "}
-                  Repeat monthly
-                </label>
-              )}
-              {!baseline.get(current.id)?.approval && (
-                <label>
-                  <input
-                    type="checkbox"
-                    checked={current.approval === "Pending"}
-                    onChange={(e) =>
-                      change(i, "approval", e.target.checked ? "Pending" : "")
-                    }
-                  />{" "}
-                  Request approval
-                </label>
-              )}
-            </>
-          )}
+          {extra &&
+            !locked &&
+            current &&
+            !lockedRow(current) &&
+            filled(current) && (
+              <>
+                {!current.repeatOf && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={current.repeat === "Monthly"}
+                      onChange={(e) =>
+                        change(i, "repeat", e.target.checked ? "Monthly" : "")
+                      }
+                    />{" "}
+                    Repeat monthly
+                  </label>
+                )}
+                {!baseline.get(current.id)?.approval && (
+                  <label>
+                    <input
+                      type="checkbox"
+                      checked={current.approval === "Pending"}
+                      onChange={(e) =>
+                        change(i, "approval", e.target.checked ? "Pending" : "")
+                      }
+                    />{" "}
+                    Request approval
+                  </label>
+                )}
+              </>
+            )}
           <span>
             Saved month{" "}
             {money(
@@ -1494,6 +1508,9 @@ export function Grid() {
           <button
             onClick={() => {
               focus([i, 0]);
+              sort(null);
+              sortBy("");
+              find("");
               toggle(!extra);
             }}
           >
@@ -1505,40 +1522,29 @@ export function Grid() {
           >
             View monthly expenses
           </button>
-          <button
-            disabled={busy || dirty}
-            onClick={() =>
-              download(k, {
-                expenseMonth: day.slice(0, 7),
-                filter: {
-                  from: day.slice(0, 7) + "-01",
-                  to: new Date(Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0))
-                    .toISOString()
-                    .slice(0, 10),
-                },
-              })
-            }
-          >
-            Monthly Excel
-          </button>
-          {compact && current && !locked && !lockedRow(current) && (
-            <label>
-              Classification{" "}
-              <select
-                data-classification=""
-                value={current.treatment || ""}
-                onChange={(e) => change(i, "treatment", e.target.value)}
-              >
-                <option value="">Choose for row {i + 3}</option>
-                {choices(k).treatment.map((v) => (
-                  <option key={v}>{v}</option>
-                ))}
-              </select>
-            </label>
+          {extra && (
+            <button
+              disabled={busy || dirty}
+              onClick={() =>
+                download(k, {
+                  expenseMonth: day.slice(0, 7),
+                  filter: {
+                    from: day.slice(0, 7) + "-01",
+                    to: new Date(
+                      Date.UTC(+day.slice(0, 4), +day.slice(5, 7), 0),
+                    )
+                      .toISOString()
+                      .slice(0, 10),
+                  },
+                })
+              }
+            >
+              Monthly Excel
+            </button>
           )}
         </div>
       )}
-      {invoice && (
+      {invoice && !compact && (
         <div className="actions bar">
           <input
             type="search"
@@ -1672,13 +1678,13 @@ export function Grid() {
           )}
         </div>
       )}
-      {invoice && admin && (
+      {invoice && !compact && admin && (
         <details>
           <summary>Manage choices</summary>
           <InlineMasters />
         </details>
       )}
-      {invoice && current && filled(current) && (
+      {invoice && !compact && current && filled(current) && (
         <div className="actions bar">
           <span>
             Row {i + 3} · Paid{" "}
@@ -1707,7 +1713,6 @@ export function Grid() {
                   credited: "",
                   state: "",
                   id: crypto.randomUUID(),
-                  ...(k === "expenses" ? { treatment: "" } : {}),
                   status: "",
                   initial: "",
                   bill: "",
@@ -1730,29 +1735,33 @@ export function Grid() {
         </div>
       )}
       {pager}
-      <div className="formula">
-        <span>{selectId}</span>
-        <em>fx</em>
-        <input
-          aria-label="Formula bar"
-          disabled={
-            locked ||
-            lockedRow(current) ||
-            auto(x) ||
-            (x === "status" && !!history.length)
-          }
-          value={
-            x === "amount" && invoice && !compact
-              ? "=ROUND(" +
-                (k === "sales" ? "H" + (i + 3) + "*I" : "G" + (i + 3) + "*I") +
-                (i + 3) +
-                ",2)" +
-                (current?.discount ? "-" + current.discount : "")
-              : calc[i]?.[x] || ""
-          }
-          onChange={(e) => change(i, x, e.target.value)}
-        />
-      </div>
+      {!compact && (
+        <div className="formula">
+          <span>{selectId}</span>
+          <em>fx</em>
+          <input
+            aria-label="Formula bar"
+            disabled={
+              locked ||
+              lockedRow(current) ||
+              auto(x) ||
+              (x === "status" && !!history.length)
+            }
+            value={
+              x === "amount" && invoice && !compact
+                ? "=ROUND(" +
+                  (k === "sales"
+                    ? "H" + (i + 3) + "*I"
+                    : "G" + (i + 3) + "*I") +
+                  (i + 3) +
+                  ",2)" +
+                  (current?.discount ? "-" + current.discount : "")
+                : calc[i]?.[x] || ""
+            }
+            onChange={(e) => change(i, x, e.target.value)}
+          />
+        </div>
+      )}
       <div className="scroll gridbox">
         <table
           className={"gridTable " + k + (extra ? " expanded" : "")}
@@ -1975,7 +1984,12 @@ export function Grid() {
                             "invoice",
                           ].includes(x) ? (
                           <select {...props}>
-                            <option value="">—</option>
+                            <option value="">
+                              {x === "treatment"
+                                ? baseline.get(r.id)?.treatment ||
+                                  "Operating (default)"
+                                : "—"}
+                            </option>
                             {v && !choicesFor[x].includes(v) && (
                               <option value={v}>{v}</option>
                             )}
