@@ -149,12 +149,15 @@ test("daily and monthly downloads contain one branded sheet matching the registe
     assert.equal(copy.worksheets.length, 1);
     const sheet = copy.worksheets[0];
     assert.equal(sheet.getImages().length, 1);
-    assert.equal(sheet.getCell("A1").text, defaults.company + "\n" + t.title);
+    assert.equal(sheet.getCell("A1").text, [defaults.company, defaults.address, t.title].join("\n"));
+    assert.equal(sheet.getCell("A1").alignment.horizontal, "center");
+    assert.equal(sheet.getRow(sheet.rowCount).getCell(1).text, "Prepared by");
+    assert.equal(sheet.getRow(sheet.rowCount).getCell(sheet.columnCount).text, "Owner’s signature");
     assert.ok(
       t.title.includes(monthly ? "01-12-2026 to 31-12-2026" : "25-12-2026"),
     );
     assert.equal(sheet.columnCount, t.cols.length);
-    assert.equal(sheet.rowCount, t.rows.length + 3);
+    assert.equal(sheet.rowCount, t.rows.length + 5);
     const out = await pdf(t, defaults);
     assert.equal(out.pages, 1);
     assert.equal(out.buffer.subarray(0, 5).toString(), "%PDF-");

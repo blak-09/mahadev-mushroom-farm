@@ -966,7 +966,12 @@ module.exports = async function testGrid(origin, name, password, profile) {
         .getRow(2)
         .values.indexOf(register === "Expenses" ? "Amount (₹)" : "Amount (Rs)");
       assert.ok(column > 0);
-      assert.equal(sheet.rowCount, 4);
+      assert.equal(sheet.rowCount, 6);
+      assert.equal(sheet.getCell("A6").text, "Prepared by");
+      assert.equal(
+        sheet.getRow(6).getCell(sheet.columnCount).text,
+        "Owner’s signature",
+      );
       if (register === "Expenses" && date === "2026-11-12")
         assert.ok(sheet.getRow(3).values.includes("One-off test firm"));
       for (const row of [3, 4]) {

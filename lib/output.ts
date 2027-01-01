@@ -1,8 +1,12 @@
 import ExcelJS from "exceljs";
 import PDF from "pdfkit";
 import { Table } from "./reports";
-import { dec, Row, fmt, known, check, label, names } from "./farm";
+import { dec, Row, fmt, known, check, label, names, defaults } from "./farm";
 import { expenseHeaders, expenseKeys } from "./expense-sheet";
+
+const signers = ["Prepared by", "Owner’s signature"];
+const companyName = (c: Row) => c.company?.trim() || defaults.company;
+const location = (c: Row) => c.address?.trim() || defaults.address;
 
 // Project a stored or freshly generated report without altering its source.
 export function sheetLayout(t: Table): Table {
@@ -88,7 +92,16 @@ export async function pdf(t: Table, c: Row) {
       ),
     );
     check(height < h - 160, "Cell text too long for this paper size");
-    if (y + height > h) {
+    // Keep the signing space with the total and, when possible, the last entry.
+    const reserve =
+      t.sheetLayout && i >= 2
+        ? i === t.rows.length + 2
+          ? 68
+          : i === t.rows.length + 1
+            ? 98
+            : 0
+        : 0;
+    if (y + height + reserve > h) {
       doc.addPage();
       head();
       doc
@@ -112,12 +125,25 @@ export async function pdf(t: Table, c: Row) {
   }
   function head() {
     doc.image("public/logo.png", 24, 14, { width: 42 });
-    doc
-      .font("Helvetica-Bold")
-      .fontSize(14)
-      .fillColor("#174826")
-      .text(c.company, 74, t.sheetLayout ? 27 : 18, { width: w - 58 });
-    if (!t.sheetLayout)
+    if (t.sheetLayout) {
+      const centered = { width: w - 112, align: "center" as const };
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(17)
+        .fillColor("#174826")
+        .text(companyName(c), 80, 17, centered);
+      doc
+        .font("Helvetica")
+        .fontSize(10)
+        .fillColor("#435F50")
+        .text(location(c), 80, doc.y + 3, centered);
+      y = Math.max(66, doc.y + 10);
+    } else {
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(14)
+        .fillColor("#174826")
+        .text(c.company, 74, 18, { width: w - 58 });
       doc
         .font("Helvetica")
         .fontSize(9)
@@ -129,7 +155,8 @@ export async function pdf(t: Table, c: Row) {
           39,
           { width: w - 58 },
         );
-    y = 64;
+      y = 64;
+    }
     row([t.title], 0);
     row(t.cols, 1);
   }
@@ -137,7 +164,22 @@ export async function pdf(t: Table, c: Row) {
   t.rows.forEach((r, i) => row(r, i + 2));
   if (t.totals.length && (t.sheetLayout || c.summary !== "No"))
     row(t.totals, t.rows.length + 2);
-  if (!t.sheetLayout && c.signature === "Yes") {
+  if (t.sheetLayout) {
+    const width = Math.min(164, w * 0.32);
+    signers.forEach((caption, index) => {
+      const x = 24 + (index ? w - width : 0);
+      doc
+        .moveTo(x, y + 44)
+        .lineTo(x + width, y + 44)
+        .lineWidth(0.8)
+        .stroke("#62816B");
+      doc
+        .font("Helvetica-Bold")
+        .fontSize(9)
+        .fillColor("#174826")
+        .text(caption, x, y + 51, { width, align: "center" });
+    });
+  } else if (c.signature === "Yes") {
     if (y + 48 > h) {
       doc.addPage();
       head();
@@ -150,6 +192,7 @@ export async function pdf(t: Table, c: Row) {
   const pages = doc.bufferedPageRange().count;
   for (let i = 0; i < pages; i++) {
     doc.switchToPage(i);
+    if (t.sheetLayout) doc.font("Helvetica").fillColor("#435F50");
     doc.fontSize(8).text("Page " + (i + 1) + " / " + pages, 24, h + 12, {
       width: w,
       align: "right",
@@ -165,7 +208,7 @@ export function excelTable(
   name = t.title,
 ) {
   const s = b.addWorksheet(name.replace(/[\\/:*?\[\]]/g, " ").slice(0, 31), {
-    views: [{ state: "frozen", ySplit: 2 }],
+    views: [{ state: "frozen", ySplit: 2, showGridLines: !t.sheetLayout }],
     pageSetup: {
       orientation: "landscape",
       fitToPage: true,
@@ -178,20 +221,20 @@ export function excelTable(
   if (t.sheetLayout) {
     const logo = b.addImage({ filename: "public/logo.png", extension: "png" });
     s.addImage(logo, {
-      tl: { col: 0.08, row: 0.08 },
-      ext: { width: 56, height: 56 },
+      tl: { col: 0.08, row: 0.15 },
+      ext: { width: 68, height: 68 },
     });
   }
   const border = { style: "thin" as const };
   const lines = [
-    [t.sheetLayout ? c.company + "\n" + t.title : t.title],
+    [t.title],
     t.cols,
     ...t.rows,
     ...(t.totals.length ? [t.totals] : []),
   ];
   lines.forEach((a, i) => {
     const row = s.getRow(i + 1);
-    row.height = i === 0 ? (t.sheetLayout ? 54 : 28) : 34;
+    row.height = i === 0 ? (t.sheetLayout ? 78 : 28) : 34;
     a.forEach((val, j) => {
       const col = s.getColumn(j + 1),
         cell = row.getCell(j + 1);
@@ -263,6 +306,39 @@ export function excelTable(
       };
     });
   });
+  if (t.sheetLayout) {
+    const heading = s.getCell("A1");
+    const green = { argb: "FF174826" };
+    heading.fill = {
+      type: "pattern",
+      pattern: "solid",
+      fgColor: { argb: "FFF6FAF5" },
+    };
+    heading.value = {
+      richText: [
+        { text: companyName(c), font: { bold: true, size: 18, color: green } },
+        {
+          text: "\n" + location(c),
+          font: { size: 11, color: { argb: "FF435F50" } },
+        },
+        { text: "\n" + t.title, font: { bold: true, size: 12, color: green } },
+      ],
+    };
+    const footer = lines.length + 2;
+    const span = t.cols.length >= 4 ? 2 : 1;
+    s.getRow(footer - 1).height = 50;
+    s.getRow(footer).height = 24;
+    signers.forEach((caption, index) => {
+      const start = index ? t.cols.length - span + 1 : 1;
+      const line = t.cols.length === 1 ? footer + index * 2 : footer;
+      if (span > 1) s.mergeCells(line, start, line, start + span - 1);
+      const cell = s.getRow(line).getCell(start);
+      cell.value = caption;
+      cell.alignment = { horizontal: "center", vertical: "middle" };
+      cell.font = { name: "Calibri", size: 11, bold: true, color: green };
+      cell.border = { top: { style: "thin", color: { argb: "FF62816B" } } };
+    });
+  }
 }
 export function excelBook(b: ExcelJS.Workbook, snap: any) {
   for (const id of snap.sheetOrder || []) {
