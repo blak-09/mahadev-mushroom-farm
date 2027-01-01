@@ -58,14 +58,28 @@ export async function withDetails(t: any, rows: Row[], k = "expenses") {
   const byId = new Map<string, Row>(data.map((x: any) => [x.id, x.value]));
   for (const row of rows) {
     const extra = byId.get(detailsId(row.id, k));
-    if (extra) for (const key of keys(k)) row[key] = extra[key] || "";
+    if (!extra) continue;
+    for (const key of keys(k)) row[key] = extra[key] || "";
+    if (
+      k === "expenses" &&
+      !row.purchase &&
+      !row.vendor &&
+      typeof extra.vendorLabel === "string"
+    )
+      row.vendor = extra.vendorLabel;
   }
   return rows;
 }
-export async function saveDetails(t: any, data: Row, k = "expenses") {
+export async function saveDetails(
+  t: any,
+  data: Row,
+  k = "expenses",
+  vendorLabel = "",
+) {
   const id = detailsId(data.id, k);
   const value: Row = {},
     keysForRow = keys(k);
+  if (k === "expenses" && vendorLabel) value.vendorLabel = vendorLabel;
   for (const k of keysForRow) {
     if (data[k]) value[k] = data[k];
     delete data[k];

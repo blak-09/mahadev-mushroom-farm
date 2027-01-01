@@ -678,6 +678,7 @@ test("repeated register IDs reject the full batch before any write", async () =>
 });
 test("expense batch distinguishes an edit from a duplicate and respects finalized dates", async () => {
   const { send, writes, fake } = fixture(staff);
+  fake.supplier.findMany = async () => [{ id: "s", name: "Fixture" }];
   const row = {
     id: "00000000-0000-4000-8000-000000000001",
     date: "2026-01-02",
@@ -711,6 +712,40 @@ test("expense batch distinguishes an edit from a duplicate and respects finalize
     "expenseTransaction",
     "save",
   ]);
+});
+
+test("one-off daily payee uses expense details without creating a supplier", async () => {
+  const { send, fake } = fixture(staff);
+  const id = "00000000-0000-4000-8000-000000000001";
+  let saved, details;
+  fake.settings.upsert = async ({ create }: any) => {
+    details = create;
+  };
+  fake.expenseTransaction.upsert = async ({ create }: any) => {
+    saved = create.vendor;
+  };
+  const response = await send("", {
+    action: "save",
+    k: "expenses",
+    revision: 0,
+    rows: [
+      {
+        id,
+        date: "2026-01-02",
+        category: "Packaging",
+        vendor: "One-off test firm",
+        qty: "1",
+        rate: "3",
+        treatment: "Operating",
+      },
+    ],
+  });
+  assert.equal(response.status, 200);
+  assert.equal(saved, null);
+  assert.deepEqual(details, {
+    id: "expense-detail:" + id,
+    value: { vendorLabel: "One-off test firm" },
+  });
 });
 
 test("ledger and journal role boundaries are enforced at the API", async () => {

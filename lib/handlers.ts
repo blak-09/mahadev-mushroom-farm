@@ -141,7 +141,18 @@ async function read(t: any) {
 }
 async function upsert(t: any, k: string, r: Row, d: Data) {
   const data: any = { ...r };
-  if (detailRegisters.includes(k)) await saveDetails(t, data, k);
+  // A daily sheet can name a one-off payee. Only registered names belong in the supplier FK.
+  let vendorLabel = "";
+  if (
+    k === "expenses" &&
+    !r.purchase &&
+    r.vendor &&
+    !d.suppliers.some((s) => s.name === r.vendor)
+  ) {
+    vendorLabel = r.vendor;
+    data.vendor = null;
+  }
+  if (detailRegisters.includes(k)) await saveDetails(t, data, k, vendorLabel);
   if (k === "payments") {
     const sale = d.sales.some((s) => s.id === r.invoice);
     data.saleId = sale ? r.invoice : null;
@@ -1016,6 +1027,16 @@ export function farmHandlers(
               if (r && k === "stock" && r.movement.startsWith("Adjustment"))
                 r.reviewer = u.name;
               if (r && k === "expenses") {
+                if (
+                  old?.vendor &&
+                  old.vendor !== r.vendor &&
+                  d.suppliers.some((s) => s.name === old.vendor) &&
+                  !d.suppliers.some((s) => s.name === r!.vendor)
+                )
+                  throw new Denied(
+                    409,
+                    "This expense already has a registered supplier. Keep the original name or select another supplier in Name / Firm Name.",
+                  );
                 r.repeatOf = input.repeatOf || "";
                 r = reviewExpense(d, r, old, admin, b.decision, u.name);
                 if (r.repeatOf)

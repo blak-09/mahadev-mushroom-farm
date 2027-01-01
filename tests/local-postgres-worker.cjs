@@ -194,11 +194,11 @@ async function main() {
         }),
       );
       assert.equal(invalid.status, 409);
-      assert.match(await invalid.text(), /linked to other entries/);
+      assert.match(await invalid.text(), /already has a registered supplier/);
       assert.deepEqual(await expenses(), saved);
       assert.equal(await db.auditLog.count(), 2);
       console.log(
-        "Foreign-key failure on second edit rolled back the first edit and left the audit log unchanged.",
+        "Supplier protection on second edit preserved both saved expenses and the audit log.",
       );
       console.log(
         "Concurrent revision 0: one committed, one stale write rejected; retry committed.",

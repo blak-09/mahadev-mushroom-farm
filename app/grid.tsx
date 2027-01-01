@@ -1146,7 +1146,27 @@ export function Grid() {
       {problem && (
         <p role="alert" className="save-issue">
           <strong>Sheet notice · </strong>
-          {problem} {dirty ? "Unposted edits are excluded from reports." : ""}
+          {problem}
+          {dirty && invoice && list.some(posted) && (
+            <>
+              {" "}
+              Download previously saved rows only (excludes pending edits)
+              <button
+                disabled={busy}
+                onClick={() => download(k, { filter, id: lock?.id })}
+              >
+                Saved Excel
+              </button>
+              <button
+                disabled={busy}
+                onClick={() =>
+                  download(k, { filter, id: lock?.id, directPDF: true })
+                }
+              >
+                Saved PDF
+              </button>
+            </>
+          )}
         </p>
       )}
       {k === "sales" && (

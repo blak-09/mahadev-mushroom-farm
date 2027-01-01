@@ -959,6 +959,8 @@ module.exports = async function testGrid(origin, name, password, profile) {
       const column = sheet.getRow(2).values.indexOf("Amount (Rs)");
       assert.ok(column > 0);
       assert.equal(sheet.rowCount, 4);
+      if (register === "Expenses" && date === "2026-11-12")
+        assert.ok(sheet.getRow(3).values.includes("One-off test firm"));
       for (const row of [3, 4]) {
         const value = sheet.getRow(row).getCell(column).value;
         assert.equal(value?.result ?? value, expected);
@@ -1003,6 +1005,8 @@ module.exports = async function testGrid(origin, name, password, profile) {
       await postedCount(0);
       await input("Category 3", "Synthetic category");
       await input("Purpose 3", "November entry");
+      if (date === "2026-11-12")
+        await input("Name / Firm Name 3", "One-off test firm");
       await amount.fill(value);
       assert.equal(await page.getByLabel("Request approval").count(), 0);
       if (date === "2026-11-12") {
@@ -1027,6 +1031,15 @@ module.exports = async function testGrid(origin, name, password, profile) {
     step = "edit saved expense by date";
     await click("12-11-2026");
     await postedCount(1);
+    assert.equal(
+      await page.getByLabel("Name / Firm Name 3", { exact: true }).inputValue(),
+      "One-off test firm",
+    );
+    await input("Category 3", "");
+    await click("Save");
+    assert.equal((await take("Saved PDF")).subarray(0, 4).toString(), "%PDF");
+    assert.equal((await take("Saved Excel")).subarray(0, 2).toString(), "PK");
+    await input("Category 3", "Synthetic category");
     await amount.fill("19.25");
     await click("Save");
     await click("View monthly expenses");
