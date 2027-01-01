@@ -143,6 +143,17 @@ module.exports = async function checkLogin(db) {
     assert.equal((await postFarm({action:"import",k:"expenses",rows:bad})).status,400);
     assert.equal((await readState()).data.expenses.length,1);
     console.log("Settings, expense metadata, monthly XLSX and duplicate batch rollback verified.");
+    const alternate={...expense,id:randomUUID(),rate:"19.75",sourceRow:"Synthetic!8"};
+    const saveExpenses=rows=>postFarm({action:"save",k:"expenses",rows});
+    assert.equal((await saveExpenses([alternate])).status,200);
+    assert.equal((await saveExpenses([{...expense,rate:alternate.rate},{...alternate,rate:expense.rate}])).status,200);
+    assert.equal((await saveExpenses([expense])).status,400);
+    const swapped=(await readState()).data.expenses;
+    assert.equal(swapped.length,2);
+    assert.equal(+swapped.find(r=>r.id===expense.id).amount,19.75);
+    assert.equal((await saveExpenses([expense,alternate])).status,200);
+    assert.equal((await postFarm({action:"delete",k:"expenses",id:alternate.id})).status,200);
+    console.log("Two expense amounts exchanged together, duplicate rejected and original IDs verified.");
     assert.equal((await postFarm({action:"save",k:"suppliers",rows:[{id:randomUUID(),name:"Fixture vendor",supplierCategory:"Test category"}]})).status,200);
     if(process.env.FARM_GRID_TEST==="1")await require("./erp-browser.cjs")(origin,name,password);
     const date="2027-01-31",item="Fixture product",batch="Fixture batch",stage="First",party="Synthetic buyer";

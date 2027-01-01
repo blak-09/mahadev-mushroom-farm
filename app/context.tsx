@@ -10,7 +10,7 @@ export function useFarm() {
     c: Row;
     f: Row;
     setF: (f: Row) => void;
-    go: (k: string) => void;
+    go: (k: string, date?: string) => void;
     run: (
       b: any,
       quiet?: boolean,

@@ -78,6 +78,13 @@ function usePager(count: number, reset: string) {
   return { pager, start: at * size, size, setPage: set };
 }
 export function DataTable({ t }: { t: Table }) {
+  const { go } = useFarm();
+  const source =
+    t.key === "monthly"
+      ? "sales"
+      : t.key === "monthlyExpenses"
+        ? "expenses"
+        : "";
   const { pager, start, size } = usePager(
     t.rows.length,
     t.title + t.from + t.to,
@@ -109,7 +116,25 @@ export function DataTable({ t }: { t: Table }) {
             >
               {r.map((x, j) => (
                 <td className={known(x) ? "right" : ""} key={j}>
-                  {x}
+                  {source && j === 0 && /^\d{2}-\d{2}-\d{4}$/.test(x) ? (
+                    <button
+                      type="button"
+                      title={"Open " + names[source] + " · " + x}
+                      style={{
+                        padding: 0,
+                        border: 0,
+                        background: "transparent",
+                        color: "inherit",
+                        font: "inherit",
+                        textDecoration: "underline",
+                      }}
+                      onClick={() => go(source, parseDate(x))}
+                    >
+                      {x}
+                    </button>
+                  ) : (
+                    x
+                  )}
                 </td>
               ))}
             </tr>
@@ -486,6 +511,7 @@ export function Grid() {
     container = useRef<HTMLDivElement>(null);
   const filter = { from: day, to: day };
   const [previousDraft, showDraft] = useState<Row[]>([]);
+  const requestedCell = useRef<{ row: number; field: string } | null>(null);
   const edited = useRef(false);
   const [problem, explain] = useState("");
   const savedDates = new Set(
@@ -905,9 +931,28 @@ export function Grid() {
       return fail(
         "Use the report date to switch days. Every daily row must match that date.",
       );
-    if (k === "expenses" && entered.some((r) => !r.treatment)) {
-      toggle(true);
-      return fail("Select classification for every expense in details");
+    if (k === "expenses") {
+      for (const [row, r] of rows.entries()) {
+        if (!filled(r) || !changed(r) || lockedRow(r)) continue;
+        const field = ["category", "qty", "rate", "treatment"].find(
+          (key) => !r[key]?.trim(),
+        );
+        if (!field) continue;
+        const cell =
+          compact && ["qty", "rate"].includes(field) ? "amount" : field;
+        requestedCell.current = { row, field: cell };
+        sort(null);
+        setPage(Math.floor(row / size));
+        focus([row, Math.max(0, cols.indexOf(cell))]);
+        return fail(
+          "Row " +
+            (row + 3) +
+            " · " +
+            (field === "treatment"
+              ? "Choose an expense classification before saving."
+              : (cell === "amount" ? "Amount" : label[cell]) + " required."),
+        );
+      }
     }
     const ids = new Set(entered.map((r) => r.id));
     if (list.some((x) => !ids.has(x.id)))
@@ -932,6 +977,7 @@ export function Grid() {
       explain,
     );
     if (a) {
+      if (invoice) sort(null);
       mark(false);
       status(
         edits.some((r) => r.approval === "Pending")
@@ -957,6 +1003,19 @@ export function Grid() {
   useEffect(() => {
     focus([visible[start] ?? 0, 0]);
   }, [start]);
+  useEffect(() => {
+    const request = requestedCell.current;
+    if (!request) return;
+    const { row, field } = request;
+    const node = container.current?.querySelector<HTMLElement>(
+      compact && field === "treatment"
+        ? "[data-classification]"
+        : '[data-pos="' + row + "-" + cols.indexOf(field) + '"]',
+    );
+    requestedCell.current = null;
+    focus([row, Math.max(0, cols.indexOf(field))]);
+    node?.focus();
+  });
   const [i, j] = active,
     x = cols[j],
     selectId = String.fromCharCode(65 + j) + (i + 3);
@@ -1160,7 +1219,13 @@ export function Grid() {
               <Redo2 />
             </button>
             <button
+              disabled={busy}
               onClick={() => {
+                if (invoice)
+                  requestedCell.current = {
+                    row: rows.length,
+                    field: compact ? "vendor" : cols[0],
+                  };
                 update([...rows, blank()]);
                 setPage(Math.floor(rows.length / size));
                 focus([rows.length, 0]);
@@ -1174,7 +1239,7 @@ export function Grid() {
                 title="Copy yesterday’s structure"
                 onClick={() => {
                   const a = raw[k]
-                    .filter((r) => r.date === shift(day, -1))
+                    .filter((r) => !r.purchase && r.date === shift(day, -1))
                     .map((r) => ({
                       ...blank(),
                       ...Object.fromEntries(
@@ -1189,7 +1254,6 @@ export function Grid() {
                           "address",
                           "packing",
                           "unit",
-                          "treatment",
                         ].map((x) => [x, r[x] || ""]),
                       ),
                     }));
@@ -1364,6 +1428,7 @@ export function Grid() {
                   date: day,
                   repeat: "",
                   repeatOf: r.id,
+                  treatment: "",
                   bill: "",
                   attachment: "",
                   sourceRow: "",
@@ -1435,7 +1500,13 @@ export function Grid() {
             {extra ? "Template" : "Show details"}
           </button>
           <button
-            disabled={dirty}
+            disabled={busy || dirty}
+            onClick={() => go("monthlyExpenses")}
+          >
+            View monthly expenses
+          </button>
+          <button
+            disabled={busy || dirty}
             onClick={() =>
               download(k, {
                 expenseMonth: day.slice(0, 7),
@@ -1454,6 +1525,7 @@ export function Grid() {
             <label>
               Classification{" "}
               <select
+                data-classification=""
                 value={current.treatment || ""}
                 onChange={(e) => change(i, "treatment", e.target.value)}
               >
@@ -1635,6 +1707,7 @@ export function Grid() {
                   credited: "",
                   state: "",
                   id: crypto.randomUUID(),
+                  ...(k === "expenses" ? { treatment: "" } : {}),
                   status: "",
                   initial: "",
                   bill: "",

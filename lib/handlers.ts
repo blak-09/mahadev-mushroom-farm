@@ -923,8 +923,11 @@ export function farmHandlers(
             const seen = new Set<string>();
             const counts = new Map<string, number>();
             const invoice = k === "sales" || k === "expenses";
+            // Validate the final sheet, including swaps between existing rows.
+            const replacing = new Set(a.map((row) => row.id));
             if (invoice)
               for (const row of byId.values()) {
+                if (replacing.has(row.id)) continue;
                 const key = transactionKey(k, row);
                 counts.set(key, (counts.get(key) ?? 0) + 1);
               }
@@ -1066,10 +1069,6 @@ export function farmHandlers(
                     "Report finalized. Administrator must reopen it.",
                   );
               byId.delete(input.id);
-              if (invoice && old) {
-                const key = transactionKey(k, old);
-                counts.set(key, counts.get(key)! - 1);
-              }
               if (r) {
                 if (k === "harvest")
                   for (const f of ["gross", "waste"])

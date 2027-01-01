@@ -134,9 +134,18 @@ export function Filters({ detail = false }: { detail?: boolean }) {
             const date = e.target.value + "-01";
             setF(calendarMonth(date));
             toggle(false);
+            const source =
+              page === "monthly"
+                ? raw.sales
+                : page === "monthlyExpenses"
+                  ? raw.expenses.filter(
+                      (r) =>
+                        !r.purchase &&
+                        !["Pending", "Rejected"].includes(r.approval),
+                    )
+                  : raw.sales.concat(raw.expenses);
             setDay(
-              raw.sales
-                .concat(raw.expenses)
+              source
                 .filter((r) => r.date.startsWith(e.target.value))
                 .map((r) => r.date)
                 .sort()
@@ -330,12 +339,35 @@ export default function Workspace() {
       return () => clearTimeout(timer);
     }
   }, [message]);
-  function go(k: string) {
+  function go(k: string, selectedDate?: string) {
     if (
       sheetDirty.current &&
       !confirm("Leave this sheet? Unposted changes may be lost.")
     )
       return;
+    if (selectedDate) setDay(selectedDate);
+    else if (
+      ["sales", "expenses"].includes(k) &&
+      ["home", "monthly", "monthlyExpenses"].includes(page) &&
+      f.from &&
+      f.to &&
+      !(page === "home" && day === today() && f.to === today())
+    ) {
+      const candidates = state.data[k].filter(
+        (r: Row) =>
+          !r.purchase &&
+          !["Pending", "Rejected"].includes(r.approval) &&
+          r.date >= f.from &&
+          r.date <= f.to,
+      );
+      if (!candidates.some((r: Row) => r.date === day))
+        setDay(
+          candidates
+            .map((r: Row) => r.date)
+            .sort()
+            .at(-1) || (day >= f.from && day <= f.to ? day : f.to),
+        );
+    }
     goto(k);
     if (["purchases", "receipts", "payouts"].includes(k)) setF(initial());
     modal("");
@@ -344,6 +376,11 @@ export default function Workspace() {
     const daily = ["sales", "expenses", "harvest"].includes(page);
     if (
       (k === "monthly" && page === "analytics") ||
+      (["monthly", "monthlyExpenses"].includes(k) &&
+        ["home", "monthly", "monthlyExpenses"].includes(page) &&
+        f.from &&
+        f.to &&
+        f.from.slice(0, 7) === f.to.slice(0, 7)) ||
       (["home", "analytics", "month", "generate"].includes(k) &&
         ["monthly", "monthlyExpenses", "month", "analytics"].includes(page))
     )
@@ -391,14 +428,19 @@ export default function Workspace() {
       } catch (error: any) {
         if (
           error.message !== "Records changed. Refresh before saving." ||
-          b.action !== "save" ||
-          !b.draftKey
+          !(
+            (b.action === "save" && b.draftKey) ||
+            (b.action === "delete" &&
+              ["sales", "expenses"].includes(b.k) &&
+              b.id)
+          )
         )
           throw error;
         const latest = await snapshot();
         if (
           latest.user.id !== state.user.id ||
-          latest.user.role !== state.user.role
+          latest.user.role !== state.user.role ||
+          latest.user.profile !== state.user.profile
         ) {
           location.reload();
           throw Error("Session changed");
@@ -406,7 +448,7 @@ export default function Workspace() {
         const prior = new Map(state.data[b.k].map((row: Row) => [row.id, row]));
         const now = new Map(latest.data[b.k].map((row: Row) => [row.id, row]));
         if (
-          b.rows.some(
+          (b.action === "delete" ? [{ id: b.id }] : b.rows).some(
             (row: Row) =>
               JSON.stringify(prior.get(row.id)) !==
               JSON.stringify(now.get(row.id)),
@@ -421,6 +463,7 @@ export default function Workspace() {
       if (b.action !== "draft") rev.current = a.revision;
       else
         set((current: any) => {
+          if (!current || a.revision !== rev.current) return current;
           const key = b.key.slice(("draft:" + current.user.id + ":").length);
           const days = new Set<string>(current.draftDays);
           if (b.rows.length) days.add(key);
@@ -725,8 +768,7 @@ export default function Workspace() {
                         <button
                           key={i}
                           onClick={() => {
-                            if (date) setDay(date);
-                            go(k);
+                            go(k, date);
                           }}
                         >
                           {s}
@@ -912,8 +954,7 @@ export default function Workspace() {
                     className="list"
                     key={k}
                     onClick={() => {
-                      setDay(today());
-                      go(k);
+                      go(k, today());
                     }}
                   >
                     <Table2 />

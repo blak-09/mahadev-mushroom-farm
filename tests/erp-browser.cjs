@@ -914,6 +914,147 @@ module.exports = async function testGrid(origin, name, password, profile) {
       "November sales exports, dashboard, monitoring, analytics and monthly rollup verified.",
     );
     await click("Daily Sales");
+    const postedCount = async (n) =>
+      page
+        .locator(".sheet")
+        .getByText(new RegExp("^" + n + " posted ·"))
+        .waitFor({ timeout: 9000 });
+    const monthlyCheck = async (key, total, days, download = false) => {
+      step = key + " rollup " + total;
+      const table = page.locator("table." + key);
+      await table.locator("tfoot td").nth(2).waitFor({ timeout: 9000 });
+      assert.equal(
+        Number(await table.locator("tfoot td").nth(2).innerText()),
+        total,
+      );
+      assert.equal(await table.locator("tbody tr").count(), days);
+      if (download) {
+        const file = new (require("exceljs").Workbook)();
+        await file.xlsx.load(await take("Excel"));
+        assert.equal(file.worksheets[0].getCell("C" + (days + 3)).value, total);
+        assert.equal(
+          (await take("Download PDF")).subarray(0, 4).toString(),
+          "%PDF",
+        );
+      }
+    };
+    const removeFirst = async () => {
+      page.once("dialog", (d) => d.accept());
+      await page.locator('button[title="Delete row"]').first().click();
+      await postedCount(0);
+    };
+    const verifyDailyFiles = async (register, date, expected) => {
+      step = register + " separate download after Save";
+      const excel = await take("Excel");
+      const workbook = new (require("exceljs").Workbook)();
+      await workbook.xlsx.load(excel);
+      const sheet = workbook.worksheets[0];
+      const column = sheet.getRow(2).values.indexOf("Amount (Rs)");
+      assert.ok(column > 0);
+      assert.equal(sheet.rowCount, 4);
+      for (const row of [3, 4]) {
+        const value = sheet.getRow(row).getCell(column).value;
+        assert.equal(value?.result ?? value, expected);
+      }
+      const pdf = await take("Download PDF");
+      assert.equal(pdf.subarray(0, 5).toString(), "%PDF-");
+      assert.ok(pdf.subarray(-32).toString().includes("%%EOF"));
+      assert.equal(await page.getByLabel("Report date").inputValue(), date);
+      console.log(
+        register,
+        date,
+        "Save then daily XLSX and PDF verified",
+        expected,
+        excel.length,
+        pdf.length,
+      );
+    };
+    step = "new November sales day";
+    await input("Report date", "2026-11-11");
+    await postedCount(0);
+    await sale(0, "1");
+    await click("Save");
+    await postedCount(1);
+    await verifyDailyFiles("Sales", "2026-11-11", 100);
+    await click("View monthly sales");
+    await monthlyCheck("monthly", 600, 2, true);
+    step = "edit saved sale by date";
+    await click("11-11-2026");
+    await postedCount(1);
+    assert.equal(await cell(0, 7).inputValue(), "1");
+    await cell(0, 8).fill("125");
+    await click("Save");
+    await click("View monthly sales");
+    await monthlyCheck("monthly", 625, 2);
+    for (const [date, value] of [
+      ["2026-11-12", "15.25"],
+      ["2026-11-13", "20.5"],
+    ]) {
+      step = "historical expense " + date;
+      await click("Daily Expenses");
+      await input("Report date", date);
+      await postedCount(0);
+      await input("Category 3", "Synthetic category");
+      await input("Purpose 3", "November entry");
+      await amount.fill(value);
+      await click("Save");
+      await page
+        .getByText(/Row 3 · Choose an expense classification/)
+        .waitFor({ timeout: 5000 });
+      assert.equal(await amount.inputValue(), value);
+      await page.locator("[data-classification]").selectOption("Operating");
+      await click("Save");
+      await postedCount(1);
+      await verifyDailyFiles("Expenses", date, Number(value));
+      await click("View monthly expenses");
+    }
+    await monthlyCheck("monthlyExpenses", 35.75, 2, true);
+    step = "edit saved expense by date";
+    await click("12-11-2026");
+    await postedCount(1);
+    await amount.fill("19.25");
+    await click("Save");
+    await click("View monthly expenses");
+    await monthlyCheck("monthlyExpenses", 39.75, 2);
+    await click("Dashboard");
+    const kpi = async (title, value) =>
+      page
+        .locator(".kpi")
+        .filter({ hasText: title })
+        .filter({ hasText: value })
+        .first()
+        .waitFor({ timeout: 8000 });
+    await kpi("Total Sales", "625");
+    await kpi("Total Expenses", "39.75");
+    step = "register-specific historical dates";
+    await page.reload();
+    await page.getByLabel("Months with entries").selectOption("2026-11");
+    await click("Monthly Sales");
+    await page.getByLabel("Months with entries").selectOption("2026-11");
+    await click("Daily Sales");
+    await postedCount(1);
+    assert.equal(
+      await page.getByLabel("Report date").inputValue(),
+      "2026-11-11",
+    );
+    await removeFirst();
+    await click("View monthly sales");
+    await monthlyCheck("monthly", 500, 1);
+    await click("Monthly Expenses");
+    await click("13-11-2026");
+    await removeFirst();
+    await click("View monthly expenses");
+    await monthlyCheck("monthlyExpenses", 19.25, 1);
+    await click("Dashboard");
+    await kpi("Total Sales", "500");
+    await kpi("Total Expenses", "19.25");
+    await click("Monthly Expenses");
+    await click("12-11-2026");
+    await removeFirst();
+    console.log(
+      "Backdated multi-day sales and expenses, classification, monthly PDF and XLSX, edits, deletion and dashboard synchronization verified.",
+    );
+    await click("Daily Sales");
     step = "mobile";
 
     await page.setViewportSize({ width: 390, height: 844 });
