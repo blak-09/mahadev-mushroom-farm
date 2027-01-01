@@ -1546,8 +1546,7 @@ export function Grid() {
             <button
               disabled={busy || dirty}
               onClick={() =>
-                download(k, {
-                  expenseMonth: day.slice(0, 7),
+                download("monthlyExpenses", {
                   filter: {
                     from: day.slice(0, 7) + "-01",
                     to: new Date(

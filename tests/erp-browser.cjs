@@ -956,7 +956,15 @@ module.exports = async function testGrid(origin, name, password, profile) {
       const workbook = new (require("exceljs").Workbook)();
       await workbook.xlsx.load(excel);
       const sheet = workbook.worksheets[0];
-      const column = sheet.getRow(2).values.indexOf("Amount (Rs)");
+      assert.equal(workbook.worksheets.length, 1);
+      assert.equal(sheet.getImages().length, 1);
+      assert.equal(sheet.columnCount, register === "Expenses" ? 9 : 11);
+      assert.ok(
+        sheet.getCell("A1").text.includes(date.split("-").reverse().join("-")),
+      );
+      const column = sheet
+        .getRow(2)
+        .values.indexOf(register === "Expenses" ? "Amount (₹)" : "Amount (Rs)");
       assert.ok(column > 0);
       assert.equal(sheet.rowCount, 4);
       if (register === "Expenses" && date === "2026-11-12")

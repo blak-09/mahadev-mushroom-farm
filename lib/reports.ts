@@ -20,6 +20,7 @@ import {
   dateFields,
 } from "./farm";
 export type Table = {
+  sheetLayout?: boolean;
   widths?: number[];
   title: string;
   cols: string[];

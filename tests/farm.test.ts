@@ -14,7 +14,8 @@ import {
   defaults,
 } from "../lib/farm";
 import { report, metrics } from "../lib/reports";
-import { excelTable, pdf } from "../lib/output";
+import { excelTable, pdf, sheetLayout } from "../lib/output";
+import { expenseHeaders } from "../lib/expense-sheet";
 import Excel from "exceljs";
 const date = "2026-12-25",
   f = { from: date, to: date };
@@ -102,6 +103,62 @@ test("unknown, Nil, decimal amounts, over-selling", () => {
     row("harvest", { ...d.harvest[0], gross: "Nil", waste: "Nil" }).grossState,
     "Nil",
   );
+});
+test("daily and monthly downloads contain one branded sheet matching the register", async () => {
+  const d = fixture();
+  d.expenses.push(
+    row("expenses", {
+      category: "Packaging",
+      description: "Cartons",
+      vendor: "Test firm",
+      qty: "1",
+      rate: "23.75",
+      treatment: "Operating",
+      notes: "excluded note",
+      payer: "Test payer",
+      method: "Cash",
+    }),
+  );
+  for (const key of ["expenses", "sales", "monthly", "monthlyExpenses"]) {
+    const monthly = key.startsWith("monthly");
+    const source = report(
+      enrich(d),
+      key,
+      monthly ? { from: "2026-12-01", to: "2026-12-31" } : f,
+    );
+    const t = sheetLayout(source);
+    assert.equal(sheetLayout(t), t);
+    assert.equal(t.cols.length, monthly ? 7 : key === "sales" ? 11 : 9);
+    if (key === "expenses") {
+      assert.deepEqual(t.cols, expenseHeaders);
+      assert.deepEqual(t.rows[0].slice(0, 5), [
+        "1",
+        "25-12-2026",
+        "Test firm",
+        "Packaging",
+        "Cartons",
+      ]);
+      assert.equal(t.rows[0][8], "Test payer");
+      assert.equal(t.totals[6], "23.75");
+      assert.ok(!JSON.stringify(t).includes("excluded note"));
+    } else assert.deepEqual(t.rows, source.rows);
+    const book = new Excel.Workbook();
+    excelTable(book, t, defaults);
+    const copy = new Excel.Workbook();
+    await copy.xlsx.load(await book.xlsx.writeBuffer());
+    assert.equal(copy.worksheets.length, 1);
+    const sheet = copy.worksheets[0];
+    assert.equal(sheet.getImages().length, 1);
+    assert.equal(sheet.getCell("A1").text, defaults.company + "\n" + t.title);
+    assert.ok(
+      t.title.includes(monthly ? "01-12-2026 to 31-12-2026" : "25-12-2026"),
+    );
+    assert.equal(sheet.columnCount, t.cols.length);
+    assert.equal(sheet.rowCount, t.rows.length + 3);
+    const out = await pdf(t, defaults);
+    assert.equal(out.pages, 1);
+    assert.equal(out.buffer.subarray(0, 5).toString(), "%PDF-");
+  }
 });
 test("PDF pagination and XLSX round trip", async () => {
   const t = report(enrich(fixture()), "sales", f);

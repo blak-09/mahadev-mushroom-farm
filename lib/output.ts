@@ -1,7 +1,42 @@
 import ExcelJS from "exceljs";
 import PDF from "pdfkit";
 import { Table } from "./reports";
-import { dec, Row, fmt, known, check } from "./farm";
+import { dec, Row, fmt, known, check, label, names } from "./farm";
+import { expenseHeaders, expenseKeys } from "./expense-sheet";
+
+// Project a stored or freshly generated report without altering its source.
+export function sheetLayout(t: Table): Table {
+  if (t.sheetLayout) return t;
+  const monthly = t.key === "monthly" || t.key === "monthlyExpenses";
+  const expense = t.key === "expenses" && t.from === t.to;
+  const sales = t.key === "sales" && t.from === t.to;
+  if (!monthly && !expense && !sales) return t;
+  const period =
+    t.from === t.to ? fmt(t.from) : fmt(t.from) + " to " + fmt(t.to);
+  const title = (sales ? "Sales Report :- " : names[t.key] + " · ") + period;
+  const widths = monthly
+    ? [18, 19, 19, 17, 17, 16, 17]
+    : expense
+      ? [9, 16, 26, 22, 29, 18, 17, 17, 20]
+      : [15, 12, 20, 20, 18, 26, 14, 12, 12, 16, 15];
+  if (!expense) return { ...t, title, widths, sheetLayout: true };
+  const indices = expenseKeys.map((key) => t.cols.indexOf(label[key]));
+  // Old customized snapshots may have renamed columns. Never guess their meaning.
+  if (indices.slice(1).some((i) => i < 0)) return t;
+  return {
+    ...t,
+    title,
+    widths,
+    sheetLayout: true,
+    cols: [...expenseHeaders],
+    rows: t.rows.map((row, n) =>
+      indices.map((index, j) => (j === 0 ? String(n + 1) : row[index] || "")),
+    ),
+    totals: expenseKeys.map((key, j) =>
+      j === 0 ? "Total" : key === "amount" ? t.totals[indices[j]] || "" : "",
+    ),
+  };
+}
 function color(t: Table, c: Row, i: number, j: number) {
   if (!i) return t.key === "csr" ? "#bbdefb" : c.heading;
   if (i === 1) return t.key === "csr" ? "#f9d9bd" : c.header;
@@ -66,7 +101,8 @@ export async function pdf(t: Table, c: Row) {
         .rect(x, y, v, height)
         .lineWidth(0.5)
         .fillAndStroke(color(t, c, i, j), "#232821");
-      doc.fillColor("#111111").text(a[j] || "", x + 3, y + 4, {
+      const text = i === 1 && t.sheetLayout ? a[j]?.replace("₹", "Rs") : a[j];
+      doc.fillColor("#111111").text(text || "", x + 3, y + 4, {
         width: v - 6,
         align: i < 2 ? "center" : known(a[j]) ? "right" : "left",
       });
@@ -80,26 +116,28 @@ export async function pdf(t: Table, c: Row) {
       .font("Helvetica-Bold")
       .fontSize(14)
       .fillColor("#174826")
-      .text(c.company, 74, 18, { width: w - 58 });
-    doc
-      .font("Helvetica")
-      .fontSize(9)
-      .text(
-        [c.address, c.contact, fmt(t.from) + " to " + fmt(t.to)]
-          .filter(Boolean)
-          .join("   |   "),
-        74,
-        39,
-        { width: w - 58 },
-      );
+      .text(c.company, 74, t.sheetLayout ? 27 : 18, { width: w - 58 });
+    if (!t.sheetLayout)
+      doc
+        .font("Helvetica")
+        .fontSize(9)
+        .text(
+          [c.address, c.contact, fmt(t.from) + " to " + fmt(t.to)]
+            .filter(Boolean)
+            .join("   |   "),
+          74,
+          39,
+          { width: w - 58 },
+        );
     y = 64;
     row([t.title], 0);
     row(t.cols, 1);
   }
   head();
   t.rows.forEach((r, i) => row(r, i + 2));
-  if (t.totals.length && c.summary !== "No") row(t.totals, t.rows.length + 2);
-  if (c.signature === "Yes") {
+  if (t.totals.length && (t.sheetLayout || c.summary !== "No"))
+    row(t.totals, t.rows.length + 2);
+  if (!t.sheetLayout && c.signature === "Yes") {
     if (y + 48 > h) {
       doc.addPage();
       head();
@@ -137,16 +175,23 @@ export function excelTable(
     },
   });
   s.mergeCells(1, 1, 1, t.cols.length);
+  if (t.sheetLayout) {
+    const logo = b.addImage({ filename: "public/logo.png", extension: "png" });
+    s.addImage(logo, {
+      tl: { col: 0.08, row: 0.08 },
+      ext: { width: 56, height: 56 },
+    });
+  }
   const border = { style: "thin" as const };
   const lines = [
-    [t.title],
+    [t.sheetLayout ? c.company + "\n" + t.title : t.title],
     t.cols,
     ...t.rows,
     ...(t.totals.length ? [t.totals] : []),
   ];
   lines.forEach((a, i) => {
     const row = s.getRow(i + 1);
-    row.height = i === 0 ? 28 : 34;
+    row.height = i === 0 ? (t.sheetLayout ? 54 : 28) : 34;
     a.forEach((val, j) => {
       const col = s.getColumn(j + 1),
         cell = row.getCell(j + 1);

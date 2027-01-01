@@ -71,7 +71,7 @@ import {
 } from "./farm";
 import { present } from "./templates";
 import { report } from "./reports";
-import { pdf, excelTable, excelBook } from "./output";
+import { pdf, excelTable, excelBook, sheetLayout } from "./output";
 import Excel from "exceljs";
 import { z } from "zod";
 
@@ -664,9 +664,23 @@ export function farmHandlers(
           !id && k === "sales" && action === "pdf" && !b.book,
           "Choose a posted sale",
         );
+      const original =
+        !saved && !b.book && !b.invoice ? report(d!, k, f) : null;
+      const sourceTable = saved?.table || original;
+      const sheet =
+        sourceTable &&
+        action !== "csv" &&
+        !b.invoice &&
+        !b.book &&
+        !b.collection &&
+        !b.expenseMonth
+          ? sheetLayout(sourceTable)
+          : null;
       const tab = b.invoice
           ? invoiceTable(d!, b.invoice)
-          : saved?.table || (!b.book && present(report(d!, k, f), c)),
+          : sheet?.sheetLayout
+            ? sheet
+            : saved?.table || (original && present(original, c)),
         style = saved?.style || {
           ...c,
           orientation: b.orientation || c.orientation,
