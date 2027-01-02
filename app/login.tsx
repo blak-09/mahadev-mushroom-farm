@@ -46,7 +46,9 @@ export default function Login() {
                 redirect: false,
               });
               if (r?.ok && !r.error) location.reload();
-              else set("Check your credentials or try again in a minute.");
+              else if (r?.error === "CredentialsSignin")
+                set("Check your username and password or try again in a minute.");
+              else set("Sign-in service unavailable. Please try again shortly.");
             } catch {
               set("Could not connect. Check the server.");
             } finally {

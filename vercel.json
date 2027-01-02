@@ -1,5 +1,4 @@
 {
   "framework": "nextjs",
-  "env": { "FARM_FRONTEND_ONLY": "1" },
   "git": { "deploymentEnabled": { "backend/postgres-checks": false } }
 }

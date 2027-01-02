@@ -11,6 +11,7 @@ const bin = path.join(
   "node_modules/@embedded-postgres/windows-x64/native/bin",
 );
 const env = {
+  FARM_GRID_TEST: process.argv.includes("--browser")?"1":"0",
   FARM_LOCAL: "1",
   PRISMA_HIDE_UPDATE_MESSAGE: "true",
   CHECKPOINT_DISABLE: "1",
@@ -146,7 +147,7 @@ const worker = (mode, configuration) =>
         "host postgres postgres 127.0.0.1/32 trust\n" +
         (limited ? "host postgres farm_app 127.0.0.1/32 scram-sha-256\n" : ""));
       const local = await start(login);
-      worker("login-empty", local);
+      worker("login-empty", { ...local, FARM_TEST_BASELINE: limited ? "1" : "0" });
       run(["node_modules/prisma/build/index.js", "migrate", "deploy",
         "--schema", "prisma/schema.prisma"], local);
       worker("login", { ...local, FARM_TEST_LIMITED: limited ? "1" : "0" });

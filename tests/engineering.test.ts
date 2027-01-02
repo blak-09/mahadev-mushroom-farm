@@ -4,6 +4,55 @@ import Excel from "exceljs";
 import { adminTarget, plan } from "../scripts/admin-policy";
 import { prismaConnection, validSupabaseTarget } from "../lib/supabase";
 import { configured as runtimeConfigured } from "../lib/security";
+import { farmEndpoint } from "../lib/neon";
+import { monitor } from "../lib/monitor";
+test("monitoring never records credentials, URLs, cookies or errors", async t => {
+  const errors = t.mock.method(console, "error", () => {});
+  const failure = new Error("synthetic confidential detail");
+  const wrapped = monitor("auth", async () => { throw failure; });
+  await assert.rejects(wrapped(new Request("https://example.invalid/private", {
+    method: "POST", headers: { cookie: "synthetic" }, body: "synthetic sensitive body",
+  })), failure);
+  const [event] = errors.mock.calls[0].arguments;
+  assert.deepEqual(Object.keys(event).sort(), ["ms", "route", "slow", "status"]);
+  assert.equal(event.status, 500);
+  assert.equal(event.route, "auth");
+  assert.equal(typeof event.ms, "number");
+});
+test("Netlify accepts only a production build with the exact Farm Neon endpoint and limited role", () => {
+  const previous = process.env.FARM_BUILD_TARGET;
+  const url = new URL("postgresql://" + farmEndpoint + ":5432/neondb");
+  url.username = "farm_app";
+  url.password = "synthetic";
+  url.search = "schema=farm&sslmode=require&sslaccept=strict&connection_limit=2&connect_timeout=15";
+  const env: NodeJS.ProcessEnv = {
+    NODE_ENV: "production", AUTH_URL: "https://farm.example.invalid",
+    AUTH_SECRET: "x".repeat(32), DATABASE_URL: url.href,
+  };
+  try {
+    process.env.FARM_BUILD_TARGET = "blocked";
+    assert.equal(runtimeConfigured(env), false);
+    process.env.FARM_BUILD_TARGET = "netlify-production";
+    assert.equal(runtimeConfigured(env), true);
+    for (const change of [
+      { CONTEXT: "deploy-preview" }, { CONTEXT: "branch-deploy" },
+      { FARM_LOCAL: "1" }, { FARM_ALLOW_ISOLATED_PREVIEW: "yes" }, { VERCEL_ENV: "production" },
+      { AUTH_URL: "http://127.0.0.1:3000" }, { AUTH_SECRET: "" },
+      { DATABASE_URL: undefined }, { DATABASE_URL: url.href.replace("farm_app", "postgres") },
+      { DATABASE_URL: url.href.replace(farmEndpoint, "unrelated.neon.tech") },
+      { DATABASE_URL: url.href.replace("neondb", "other") },
+      { DATABASE_URL: url.href + "&schema=farm" },
+      { DATABASE_URL: url.href.replace("5432", "6543") },
+      { DATABASE_URL: url.href.replace("schema=farm", "schema=public") },
+      { DATABASE_URL: url.href.replace("strict", "accept_invalid_certs") },
+      { DATABASE_URL: url.href.replace("farm_app", "neondb_owner") },
+      { DATABASE_URL: url.href + "&options=unsafe" },
+    ]) assert.equal(runtimeConfigured({ ...env, ...change }), false);
+  } finally {
+    if (previous === undefined) delete process.env.FARM_BUILD_TARGET;
+    else process.env.FARM_BUILD_TARGET = previous;
+  }
+});
 test("Supabase app configuration refuses database owner credentials", () => {
   const check = (role: string) => runtimeConfigured({
     NODE_ENV: "test",
@@ -15,7 +64,28 @@ test("Supabase app configuration refuses database owner credentials", () => {
   assert.equal(check("postgres.example"), false);
   assert.equal(check("postgres%2Eexample"), false);
   assert.equal(check("supabase_admin"), false);
+  assert.equal(check("other.example"), false);
   assert.equal(check("farm_app.example"), true);
+});
+test("hosted login requires complete production settings and a verified session URL", () => {
+  const settings: NodeJS.ProcessEnv = {
+    NODE_ENV: "production",
+    VERCEL: "1",
+    VERCEL_ENV: "production",
+    AUTH_URL: "https://farm.example.invalid",
+    AUTH_SECRET: "x".repeat(32),
+    DATABASE_URL: "postgresql://farm_app.example:" + "fixture" +
+      "@example.pooler.supabase.com:5432/postgres?schema=farm&sslmode=require&sslaccept=strict",
+  };
+  assert.equal(runtimeConfigured(settings), true);
+  for (const key of ["AUTH_SECRET", "AUTH_URL", "DATABASE_URL", "VERCEL_ENV"])
+    assert.equal(runtimeConfigured({ ...settings, [key]: undefined }), false);
+  for (const change of [
+    { VERCEL_ENV: "preview" }, { AUTH_URL: "http://localhost:3000", FARM_LOCAL: "1" },
+    { AUTH_SECRET: "short" }, { DATABASE_URL: "invalid" },
+    { DATABASE_URL: settings.DATABASE_URL!.replace("5432", "6543") },
+    { DATABASE_URL: settings.DATABASE_URL!.replace("strict", "accept_invalid_certs") },
+  ]) assert.equal(runtimeConfigured({ ...settings, ...change }), false);
 });
 test("Supabase session targets require strict TLS and a dedicated farm schema", () => {
   const uri =
@@ -92,7 +162,7 @@ test("authentication adapter rejects disabled, missing, setup and throttled requ
   let row: typeof record | null = record;
   const db: any = {
     $executeRaw: async () => (allowed ? 1 : 0),
-    user: { findUnique: async () => row },
+    user: { findUnique: async () => row, findMany: async () => [] },
   };
   // The verifier is stubbed. No password hash, account, session token or grant is produced.
   const request = { name: record.name, password: "[redacted input]" };
@@ -106,6 +176,13 @@ test("authentication adapter rejects disabled, missing, setup and throttled requ
   assert.equal(await authenticate(db, request, () => true), null);
   row = null;
   assert.equal(await authenticate(db, request, () => true), null);
+  const upper = { ...request, name: record.name.toUpperCase() };
+  db.user.findMany = async () => [record];
+  assert.equal((await authenticate(db, upper, () => true))?.name, record.name);
+  db.user.findMany = async () => [record, { ...record, name: "sample" }];
+  assert.equal(await authenticate(db, upper, () => true), null);
+  db.user.findMany = async () => [{ ...record, name: "Other" }];
+  assert.equal(await authenticate(db, upper, () => true), null);
   row = record;
   allowed = false;
   assert.equal(await authenticate(db, request, () => true), null);
@@ -116,7 +193,14 @@ test("encrypted archive round-trip, tamper rejection and restore against synthet
   const data: Record<string, any[]> = Object.fromEntries(
     tables.map((t) => [t, []]),
   );
-  data.settings = [{ id: "farm", value: { company: "SYNTHETIC ONLY" } }];
+  data.settings = [
+    { id: "farm", value: { company: "SYNTHETIC ONLY" } },
+      ...["stock","harvest","batch","payment","account","supplier","customer","sale"].map(k=>({id:k+"-detail:"+crypto.randomUUID(),value:{notes:"Fixture"}})),
+    {
+      id: "expense-detail:" + crypto.randomUUID(),
+      value: { payer: "Synthetic payer" },
+    },
+  ];
   data.attachment = [
     { id: "fixture", data: Buffer.from("Example bill").toString("base64") },
   ];
@@ -200,7 +284,7 @@ test("cursor reads reassemble over 4 MB of synthetic sales with no missing or re
   let rev = 4;
   const db: any = {
     $transaction: async (fn: any) => fn(db),
-    settings: { findUnique: async () => null },
+    settings: { findUnique: async () => null, findMany: async () => [] },
     workbook: { findMany: async () => [] },
     report: { findMany: async () => [] },
     auditLog: { findFirst: async () => ({ id: rev }) },

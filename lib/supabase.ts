@@ -1,5 +1,16 @@
 import { resolve } from "node:path";
 
+// These are public routing identifiers, never credentials.
+export function farmSessionTarget(url: URL) {
+  return validSupabaseTarget(url) && url.protocol === "postgresql:" &&
+    url.hostname === "aws-0-eu-central-1.pooler.supabase.com" &&
+    url.port === "5432" && url.username === "farm_app.ijdkddzqjpvxgrlzuvlb" &&
+    !!url.password && !url.hash &&
+    [...url.searchParams.keys()].every(key =>
+      ["schema", "sslmode", "sslaccept", "connection_limit", "connect_timeout", "pool_timeout"].includes(key) &&
+      url.searchParams.getAll(key).length === 1);
+}
+
 // Use a session connection for Prisma's schema search path and raw login SQL.
 export function validSupabaseTarget(url: URL) {
   const host = url.hostname.toLowerCase().replace(/\.$/, "");

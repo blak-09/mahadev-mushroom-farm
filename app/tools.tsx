@@ -1,5 +1,16 @@
-import { inspectXlsx } from "../lib/xlsx-safety";
-import { useEffect, useRef, useState } from "react";
+import { readSheet } from "../lib/read-sheet";
+import { profiles } from "../lib/profiles";
+import { findReports, reportGroups } from "../lib/report-center";
+import { Masters } from "./masters";
+import { masters, values, norm } from "../lib/masters";
+import {
+  isExpenseSheet,
+  expenseHeaderIndex,
+  reportFooter,
+  templateRow,
+} from "../lib/expense-sheet";
+import { choices } from "../lib/farm";
+import { useEffect, useRef, useState, useMemo } from "react";
 import {
   Plus,
   Download,
@@ -30,6 +41,7 @@ import {
   dateFields,
   fmt,
   known,
+  dec,
   today,
   defaults,
 } from "../lib/farm";
@@ -287,8 +299,11 @@ function Editor({ book, close }: { book: any; close: () => void }) {
   );
 }
 export function Generator() {
-  const { page, d, f, download, preview, c } = useFarm();
-  const [key, choose] = useState(
+  const { page, d, f, download, preview, c, go, admin } = useFarm();
+  const [criteria, refine] = useState<Row>({});
+  const [query, search] = useState("");
+  const [group, filter] = useState("");
+  const [selected, choose] = useState(
       page === "month" ? "monthly" : page === "year" ? "annual" : "sales",
     ),
     [settings, set] = useState<Row>({
@@ -297,52 +312,230 @@ export function Generator() {
       signature: c.signature,
       summary: "Yes",
     });
-  const table = report(d, key, f);
+  const matches = findReports(group, query);
+  const key = matches.some((m) => m.key === selected)
+    ? selected
+    : matches[0]?.key;
+  const source = ["sales", "monthly", "annual"].includes(key)
+    ? "sales"
+    : [
+          "expenses",
+          "monthlyExpenses",
+          "annualExpenses",
+          "purchases",
+          "category",
+        ].includes(key)
+      ? "expenses"
+      : "";
+  const options = useMemo(() => {
+    if (!source) return [];
+    const entries = d[source].filter(
+      (r) => source === "sales" || (key === "purchases") === !!r.purchase,
+    );
+    const fields: Row = {
+      paymentMode: "Payment mode at entry",
+      paymentStatus: "Payment status",
+    };
+    if (source === "expenses")
+      Object.assign(fields, {
+        category: "Expense category",
+        department: "Department",
+      });
+    return Object.entries(fields).map(([field, title]) => ({
+      field,
+      title,
+      values: [
+        ...new Set(
+          entries
+            .map((r) =>
+              field === "paymentMode"
+                ? r.method
+                : field === "paymentStatus"
+                  ? r.state || r.status
+                  : r[field],
+            )
+            .filter(Boolean),
+        ),
+      ].sort(),
+    }));
+  }, [source, d, key]);
+  const selection = useMemo(
+    () => ({
+      ...f,
+      ...Object.fromEntries(
+        options.map(({ field, values }) => [
+          field,
+          values.includes(criteria[field]) ? criteria[field] : "",
+        ]),
+      ),
+    }),
+    [options, criteria, f],
+  );
+  const table = useMemo(
+    () => (key ? report(d, key, selection) : null),
+    [d, key, selection],
+  );
   return (
     <div className="panel">
-      <div className="actions bar">
-        <select
-          value={key}
-          aria-label="Report type"
-          onChange={(e) => choose(e.target.value)}
-        >
-          {Object.entries(names).map(([k, v]) => (
-            <option key={k} value={k}>
-              {v}
-            </option>
-          ))}
-        </select>
-        {Object.entries({
-          paper: ["A4", "A3", "LETTER"],
-          orientation: ["Landscape", "Portrait"],
-          signature: ["Yes", "No"],
-          summary: ["Yes", "No"],
-        }).map(([x, a]) => (
-          <label key={x}>
-            {x}
+      {page === "generate" && (
+        <>
+          <div className="heading">
+            <div className="actions">
+              <input
+                type="search"
+                aria-label="Search reports"
+                placeholder="Search reports…"
+                value={query}
+                onChange={(e) => search(e.target.value)}
+              />
+              <select
+                aria-label="Report group"
+                value={group}
+                onChange={(e) => filter(e.target.value)}
+              >
+                <option value="">All report groups</option>
+                {Object.keys(reportGroups).map((g) => (
+                  <option key={g}>{g}</option>
+                ))}
+              </select>
+              <small role="status">
+                {matches.length} {matches.length === 1 ? "report" : "reports"}
+              </small>
+              {(group || query) && (
+                <button
+                  onClick={() => {
+                    filter("");
+                    search("");
+                  }}
+                >
+                  Clear search
+                </button>
+              )}
+            </div>
+            <button onClick={() => go("history")}>
+              <History />
+              Report history
+            </button>
+          </div>
+          <div className="actions bar">
+            <strong>Posted statements</strong>
+            <button onClick={() => go("earnings")}>Profit &amp; Loss</button>
+            <button onClick={() => go("balanceSheet")}>Balance Sheet</button>
+            <button onClick={() => go("cashFlow")}>Cash Flow</button>
+            {admin && (
+              <button onClick={() => go("payroll")}>Monthly payroll</button>
+            )}
+          </div>
+        </>
+      )}
+      {!table ? (
+        <p>
+          No reports match your search. Try another term or clear the filters.
+        </p>
+      ) : (
+        <>
+          <div className="actions bar">
             <select
-              value={settings[x]}
-              onChange={(e) => set({ ...settings, [x]: e.target.value })}
+              value={key}
+              aria-label="Report type"
+              onChange={(e) => choose(e.target.value)}
             >
-              {a.map((y) => (
-                <option key={y}>{y}</option>
-              ))}
+              {Object.keys(reportGroups).map((label) => {
+                const items = matches.filter((m) => m.group === label);
+                return items.length ? (
+                  <optgroup key={label} label={label}>
+                    {items.map((m) => (
+                      <option key={m.key} value={m.key}>
+                        {m.title}
+                      </option>
+                    ))}
+                  </optgroup>
+                ) : null;
+              })}
             </select>
-          </label>
-        ))}
-      </div>
-      <Filters detail />
-      <div className="actions bar">
-        <button onClick={() => download(key)}>
-          <Download />
-          Excel
-        </button>
-        <button className="primary" onClick={() => preview(key, settings)}>
-          <FileText />
-          Preview PDF
-        </button>
-      </div>
-      <DataTable t={table} />
+            {Object.entries({
+              paper: ["A4", "A3", "LETTER"],
+              orientation: ["Landscape", "Portrait"],
+              signature: ["Yes", "No"],
+              summary: ["Yes", "No"],
+            }).map(([x, a]) => (
+              <label key={x}>
+                {x}
+                <select
+                  value={settings[x]}
+                  onChange={(e) => set({ ...settings, [x]: e.target.value })}
+                >
+                  {a.map((y) => (
+                    <option key={y}>{y}</option>
+                  ))}
+                </select>
+              </label>
+            ))}
+          </div>
+          <Filters detail />
+          {!!options.length && (
+            <div className="actions bar">
+              {options.map(({ field, title, values }) => (
+                <select
+                  key={field}
+                  aria-label={title}
+                  value={selection[field]}
+                  onChange={(e) =>
+                    refine({ ...criteria, [field]: e.target.value })
+                  }
+                >
+                  <option value="">All · {title}</option>
+                  {values.map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              ))}
+              {options.some(({ field }) => selection[field]) && (
+                <button onClick={() => refine({})}>
+                  Clear transaction filters
+                </button>
+              )}
+            </div>
+          )}
+          <div className="actions bar">
+            <button
+              onClick={() =>
+                download(key, { action: "csv", filter: selection })
+              }
+            >
+              CSV
+            </button>
+            <button
+              onClick={() => preview(key, { ...settings, filter: selection })}
+            >
+              Print via PDF
+            </button>
+            <button onClick={() => download(key, { filter: selection })}>
+              <Download />
+              Excel
+            </button>
+            <button
+              onClick={() =>
+                download(key, {
+                  ...settings,
+                  filter: selection,
+                  directPDF: true,
+                })
+              }
+            >
+              <Download /> Download PDF
+            </button>
+            <button
+              className="primary"
+              onClick={() => preview(key, { ...settings, filter: selection })}
+            >
+              <FileText />
+              Preview PDF
+            </button>
+          </div>
+          <DataTable t={table} />
+        </>
+      )}
     </div>
   );
 }
@@ -367,7 +560,124 @@ function AuditDetails({ id }: { id: number }) {
     </button>
   );
 }
+function Activity({
+  archives = false,
+  version = 0,
+}: {
+  archives?: boolean;
+  version?: number;
+}) {
+  const { state } = useFarm();
+  const [term, search] = useState(""),
+    [cursor, move] = useState<number[]>([]),
+    [result, show] = useState<any>(),
+    [error, fail] = useState(false);
+  const after = cursor.at(-1) || 0;
+  useEffect(() => {
+    const control = new AbortController();
+    const timeout = setTimeout(
+      async () => {
+        try {
+          const params = new URLSearchParams({ activity: "", search: term });
+          if (archives) params.set("archives", "");
+          if (after) params.set("after", String(after));
+          const response = await fetch("/api/farm?" + params, {
+            cache: "no-store",
+            signal: control.signal,
+          });
+          if (!response.ok) throw Error();
+          const page = await response.json();
+          if (page.actor !== state.user.id) throw Error();
+          if (!control.signal.aborted) {
+            show(page);
+            fail(false);
+          }
+        } catch {
+          if (!control.signal.aborted) fail(true);
+        }
+      },
+      term ? 250 : 0,
+    );
+    return () => {
+      clearTimeout(timeout);
+      control.abort();
+    };
+  }, [term, archives, after, state.user.id, state.revision, version]);
+  return (
+    <section className="panel">
+      <h3>{archives ? "Backup and restore history" : "Activity history"}</h3>
+      {archives && (
+        <p>
+          Completed server exports and restores only. Verify downloaded files
+          separately. Scheduled database snapshots are managed outside the app.
+        </p>
+      )}
+      <input
+        type="search"
+        aria-label="Search activity"
+        placeholder="User, action, target or event ID"
+        value={term}
+        maxLength={80}
+        onChange={(e) => {
+          search(e.target.value);
+          move([]);
+          show(null);
+        }}
+      />
+      {error ? (
+        <p role="alert">Could not load activity.</p>
+      ) : !result ? (
+        <p>Loading activity…</p>
+      ) : !result.rows.length ? (
+        <p>No matching activity.</p>
+      ) : (
+        result.rows.map((l: any) => (
+          <details key={l.id}>
+            <summary>
+              #{l.id} · {time(l.createdAt)} · {l.user.name} · {l.action} ·{" "}
+              {l.target}
+            </summary>
+            <AuditDetails id={l.id} />
+            {["import", "book"].includes(l.action) &&
+              l.target.includes(" · ") && (
+                <a
+                  href={
+                    "/api/farm?attachment&id=" +
+                    encodeURIComponent(l.target.split(" · ")[1])
+                  }
+                >
+                  Original file
+                </a>
+              )}
+          </details>
+        ))
+      )}
+      <div className="actions bar">
+        <button
+          disabled={!cursor.length}
+          onClick={() => {
+            show(null);
+            move(cursor.slice(0, -1));
+          }}
+        >
+          Newer
+        </button>
+        <button
+          disabled={!result?.next || error}
+          onClick={() => {
+            move([...cursor, result.next]);
+            show(null);
+          }}
+        >
+          Older
+        </button>
+      </div>
+    </section>
+  );
+}
 export function Admin() {
+  const [version, bump] = useState(0),
+    [backing, setBacking] = useState(false);
   const { page, state, run, admin, preview, download, c, notify } = useFarm();
   const [config, set] = useState<Row>(c);
   if (page === "history")
@@ -395,31 +705,21 @@ export function Admin() {
         ))}
       </section>
     );
-  if (page === "logs")
-    return (
-      <div className="panel">
-        {state.logs.length === 0 && "No activity yet."}
-        {state.logs.map((l: any) => (
-          <details key={l.id}>
-            <summary>
-              {time(l.createdAt)} · {l.user.name} · {l.action} · {l.target}
-            </summary>
-            <AuditDetails id={l.id} />
-            {(l.action === "import" ||
-              (l.action === "book" && l.target.includes(" · "))) && (
-              <a href={"/api/farm?attachment&id=" + l.target.split(" · ")[1]}>
-                Original file
-              </a>
-            )}
-          </details>
-        ))}
-      </div>
-    );
+  if (page === "logs" && admin) return <Activity key="logs" />;
   if (!admin) return null;
   if (page === "backup")
     return (
       <section className="panel">
         <h3>Farm records and workbooks</h3>
+        <strong>
+          {state.backupReady
+            ? "Encrypted export available"
+            : "Encrypted export unavailable"}{" "}
+          ·{" "}
+          {state.webRestore && state.backupReady
+            ? "Local restore enabled"
+            : "Web restore disabled"}
+        </strong>
         <p>
           Store backups privately. Restore replaces farm data, reports and
           attachments. Accounts and audit history stay on this installation.
@@ -432,8 +732,9 @@ export function Admin() {
         <div className="actions bar">
           <button
             className="primary"
-            disabled={!state.backupReady}
+            disabled={!state.backupReady || backing}
             onClick={async () => {
+              setBacking(true);
               try {
                 const r = await fetch("/api/farm?backup", {
                   cache: "no-store",
@@ -441,9 +742,15 @@ export function Admin() {
                 if (!r.ok) throw Error(await r.json());
                 const url = URL.createObjectURL(await r.blob());
                 saveUrl(url, "Mahadev-" + today() + ".json");
+                bump((v) => v + 1);
+                notify(
+                  "Encrypted archive generated. Check Downloads and store it privately.",
+                );
                 setTimeout(() => URL.revokeObjectURL(url), 5000);
               } catch (e: any) {
                 notify(e.message);
+              } finally {
+                setBacking(false);
               }
             }}
           >
@@ -476,9 +783,10 @@ export function Admin() {
             </label>
           )}
         </div>
+        <Activity archives version={version} />
       </section>
     );
-  const roles = ["Administrator", "Accountant", "Viewer"];
+  const roles = profiles;
   if (page === "users")
     return (
       <div className="panel">
@@ -504,7 +812,7 @@ export function Admin() {
             minLength={12}
             placeholder="12+ character password"
           />
-          <select name="role">
+          <select name="role" defaultValue="Viewer">
             {roles.map((x) => (
               <option key={x}>{x}</option>
             ))}
@@ -518,9 +826,18 @@ export function Admin() {
               <>
                 <select
                   value={u.role}
-                  onChange={(e) =>
-                    run({ ...u, action: "user", role: e.target.value })
-                  }
+                  onChange={(e) => {
+                    if (
+                      confirm(
+                        "Change " +
+                          u.name +
+                          " to " +
+                          e.target.value +
+                          "? This ends their current session.",
+                      )
+                    )
+                      run({ ...u, action: "user", role: e.target.value });
+                  }}
                 >
                   {roles.map((x) => (
                     <option key={x}>{x}</option>
@@ -553,11 +870,22 @@ export function Admin() {
       <h3>
         {page === "templates" ? "Report defaults" : "Company preferences"}
       </h3>
-      <p>INR · Asia/Kolkata · DD-MM-YYYY · kg · April–March</p>
+      <p>
+        INR · Asia/Kolkata · DD-MM-YYYY · kg · Financial year starts in{" "}
+        {new Date(
+          Date.UTC(2000, (state.period?.month || 4) - 1, 1),
+        ).toLocaleString("en-GB", { month: "long", timeZone: "UTC" })}{" "}
+        · Moving weighted average
+      </p>
+      {page === "settings" && <Masters c={config} set={set} />}
       {page === "templates" && <LayoutEditor config={config} set={set} />}
       <div className="settings">
         {Object.keys(defaults)
-          .filter((x) => template.includes(x) === (page === "templates"))
+          .filter(
+            (x) =>
+              !Object.hasOwn(masters, x) &&
+              template.includes(x) === (page === "templates"),
+          )
           .map((x) => {
             const opts: Record<string, string[]> = {
               orientation: ["Landscape", "Portrait"],
@@ -674,7 +1002,7 @@ function LayoutEditor({ config, set }: { config: Row; set: (r: Row) => void }) {
   );
 }
 export function ImportSheet() {
-  const { run, raw, notify, go, edit } = useFarm();
+  const { run, raw, notify, go, edit, admin, c } = useFarm();
   const source = useRef<any>(null);
   const [file, set] = useState<File>(),
     [sheet, choose] = useState(""),
@@ -682,19 +1010,24 @@ export function ImportSheet() {
     [k, type] = useState("sales"),
     [mapping, map] = useState<Row>({}),
     [date, pick] = useState(today),
+    [classification, classify] = useState(""),
     [warning, warn] = useState("");
   if (!edit) return <p>Import requires an accountant or administrator.</p>;
   async function open(f: File) {
     try {
+      set(undefined);
+      load({});
+      classify("");
       if (f.size > 2500000 || !f.name.toLowerCase().endsWith(".xlsx"))
         throw Error("Select an XLSX under 2.5 MB");
       const bytes = await f.arrayBuffer();
-      await inspectXlsx(new Uint8Array(bytes));
-      const Excel = (await import("exceljs")).default,
-        b = new Excel.Workbook();
-      await b.xlsx.load(bytes);
+      const { b, drawings } = await readSheet(bytes);
       const result: Record<string, string[][]> = Object.create(null),
         warnings = new Set<string>();
+      if (drawings)
+        warnings.add(
+          "Drawing objects omitted from preview. The original attachment is retained.",
+        );
       b.eachSheet((s) => {
         const a: string[][] = [];
         if (s.rowCount > 20000 || s.columnCount > 256)
@@ -716,7 +1049,7 @@ export function ImportSheet() {
                   ? cell.text
                   : String(x ?? "").trim();
           });
-          a.push(cells);
+          a[row.number - 1] = cells;
         });
         result[s.name] = a;
       });
@@ -724,6 +1057,9 @@ export function ImportSheet() {
       set(f);
       load(result);
       choose(b.worksheets[0].name);
+      if (isExpenseSheet(result[b.worksheets[0].name])) type("expenses");
+      else if (result[b.worksheets[0].name][1]?.includes("Party Name"))
+        type("sales");
       map({});
       warn([...warnings].join(" "));
     } catch (e: any) {
@@ -731,17 +1067,37 @@ export function ImportSheet() {
     }
   }
   const matrix = sheets[sheet] || [],
+    templateStart = expenseHeaderIndex(matrix),
+    template = templateStart >= 0,
+    dailyTemplate = templateStart === 1,
+    brandedSales =
+      matrix[1]?.includes("Party Name") &&
+      matrix[0]?.[0]?.includes("Sales Report"),
     cols = [
       ...(k === "sales" ? ["date"] : []),
       ...fields[k]
         .split(" ")
-        .filter((x) => !["amount", "pending", "net", "attachment"].includes(x)),
+        .filter(
+          (x) =>
+            !["amount", "pending", "net", "attachment", "sourceRow"].includes(
+              x,
+            ),
+        ),
     ];
   const keys = k === "sales" ? fields.sales.split(" ") : fields[k].split(" ");
   const header = matrix.find((r) =>
-    r.some((x) => /party name|expense category|gross wt/i.test(x)),
+    r?.some((x) => /party name|expense category|gross wt/i.test(x)),
   );
   const index = (x: string) => {
+    if (
+      mapping[x] == null &&
+      k === "sales" &&
+      header?.some((v) => v === "Party Name")
+    ) {
+      if (!header.includes("Date") && x === "date") return -1;
+      if (x === "batch" || x === "stage")
+        return keys.indexOf(x) + (header[0] === "Date" ? 1 : 0);
+    }
     if (mapping[x] != null) return +mapping[x];
     const found = header?.findIndex(
       (v) =>
@@ -757,10 +1113,68 @@ export function ImportSheet() {
   const errors: string[] = [],
     rows: Row[] = [],
     d: Data = { ...raw, [k]: [...raw[k]] };
+  if (matrix[0]?.[0]?.includes("DRAFT - NOT POSTED"))
+    errors.push("Private draft export. Resume it in Daily Sales to post it.");
+  if (brandedSales && k !== "sales")
+    errors.push("Select Daily Sales for this report.");
+  if (
+    matrix[1]?.includes("Transactions") &&
+    matrix[1]?.includes("Average Rate")
+  )
+    errors.push(
+      "Summary totals cannot be imported as transactions. Use a daily sheet.",
+    );
   matrix.forEach((a, i) => {
+    if ((dailyTemplate || brandedSales) && reportFooter(a)) return;
+    if (template) {
+      if (i <= templateStart) return;
+      if (dailyTemplate && a[0] === "Total" && !a[1]) return;
+      if (!dailyTemplate && i >= 506) {
+        if (a[1] && /^\d{4}-\d\d-\d\d$/.test(a[1]) && a[6])
+          errors.push("Row " + (i + 1) + " · Split templates over 500 entries");
+        return;
+      }
+      try {
+        const r = templateRow(a, sheet, i + 1, classification);
+        if (!r) return;
+        if (k !== "expenses") throw Error("Select Expenses");
+        if (
+          !dailyTemplate &&
+          r.vendor &&
+          !raw.suppliers.some((s) => s.name === r.vendor)
+        )
+          throw Error("Match the firm in Suppliers first");
+        const row = clean("expenses", r);
+        if (
+          d.expenses.some((y) =>
+            [
+              "date",
+              "vendor",
+              "bill",
+              "category",
+              "description",
+              "qty",
+              "rate",
+            ].every((f) => (row[f] || "") === (y[f] || "")),
+          )
+        )
+          throw Error("Duplicate expense");
+        d.expenses.push(row);
+        rows.push(r);
+      } catch (e: any) {
+        errors.push("Row " + (i + 1) + " · " + e.message);
+      }
+      return;
+    }
     const first = a.filter(Boolean)[0] || "",
       heading = first.match(/(\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2})/);
-    if (/report|daily sales/i.test(first)) {
+    if (k === "sales" && !a.slice(0, 6).some(Boolean) && !a[8] && !a[10])
+      return;
+    if (
+      (i === 0 || !brandedSales) &&
+      /report|daily sales/i.test(first) &&
+      heading
+    ) {
       if (heading) current = parseDate(heading[1]);
       return;
     }
@@ -773,7 +1187,10 @@ export function ImportSheet() {
       )
     )
       return;
-    const r: Row = { id: crypto.randomUUID() };
+    const r: Row = {
+      id: crypto.randomUUID(),
+      sourceRow: sheet + "!" + (i + 1),
+    };
     for (const x of cols) {
       let v = a[index(x)] || "";
       if (dateFields.includes(x) && known(v) && +v >= 1 && +v < 2958466)
@@ -786,6 +1203,13 @@ export function ImportSheet() {
       r.batch;
     try {
       const x = clean(k, r);
+      if (k === "sales") {
+        if (!raw.customers.some((p) => p.name === x.party))
+          throw Error("Match Party Name in Customers");
+        const amount = a[index("amount")];
+        if (amount && (!known(amount) || !dec(amount).eq(x.amount)))
+          throw Error("Amount does not match quantity × rate");
+      }
       if (
         d[k].some((y) =>
           [
@@ -840,6 +1264,10 @@ export function ImportSheet() {
           value={sheet}
           onChange={(e) => {
             choose(e.target.value);
+            const next = sheets[e.target.value];
+            if (isExpenseSheet(next)) type("expenses");
+            else if (next[1]?.includes("Party Name")) type("sales");
+            classify("");
             map({});
           }}
         >
@@ -888,32 +1316,108 @@ export function ImportSheet() {
               external references before relying on the copy.
             </small>
           </div>
-          <h3>Map columns to post entries</h3>
-          <div className="settings mapping">
-            {cols.map((x) => (
-              <label key={x}>
-                {label[x]}
-                <select
-                  value={index(x)}
-                  onChange={(e) => map({ ...mapping, [x]: e.target.value })}
+          <h3>
+            {dailyTemplate
+              ? "Daily expense sheet · A:I"
+              : template
+                ? "Monthly expense template · B7:I506"
+                : "Map columns to post entries"}
+          </h3>
+          {template ? (
+            <>
+              <p>
+                Review every row before posting. Amount is recorded as 1 ×
+                amount. Payment remains unknown until verified. Split mixed
+                classifications into separate files.
+              </p>
+              <select
+                value={classification}
+                onChange={(e) => classify(e.target.value)}
+              >
+                <option value="">
+                  Select classification for these entries
+                </option>
+                {choices("expenses").treatment.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </select>
+              {admin && sheets["Dropdown Lists"] && (
+                <button
+                  onClick={() => {
+                    const value = { ...c };
+                    for (const [j, key] of [
+                      "category",
+                      "expenseType",
+                      "method",
+                    ].entries()) {
+                      const names = values(c[key]),
+                        used = new Set(
+                          [...names, ...values(c["inactive_" + key])].map(norm),
+                        );
+                      for (const row of sheets["Dropdown Lists"]) {
+                        const v = row?.[j]?.trim();
+                        if (v && !used.has(norm(v))) {
+                          if (v.includes(","))
+                            return notify("Review commas in dropdown names");
+                          names.push(v);
+                          used.add(norm(v));
+                        }
+                      }
+                      value[key] = names.join(",");
+                    }
+                    if (
+                      confirm(
+                        "Merge category, type and payment lists into company settings? No entries will be posted.",
+                      )
+                    )
+                      run({ action: "settings", value });
+                  }}
                 >
-                  <option value="-1">Skip</option>
-                  {Array.from(
-                    { length: Math.max(22, ...matrix.map((r) => r.length)) },
-                    (_, i) => (
-                      <option key={i} value={i}>
-                        {String.fromCharCode(65 + i)} · {header?.[i]}
-                      </option>
-                    ),
-                  )}
-                </select>
-              </label>
-            ))}
-          </div>
+                  Merge dropdown lists
+                </button>
+              )}
+            </>
+          ) : (
+            <div className="settings mapping">
+              {cols.map((x) => (
+                <label key={x}>
+                  {label[x]}
+                  <select
+                    value={index(x)}
+                    onChange={(e) => map({ ...mapping, [x]: e.target.value })}
+                  >
+                    <option value="-1">Skip</option>
+                    {Array.from(
+                      {
+                        length: Math.max(
+                          22,
+                          ...Array.from(matrix, (r) => r?.length || 0),
+                        ),
+                      },
+                      (_, i) => (
+                        <option key={i} value={i}>
+                          {String.fromCharCode(65 + i)} · {header?.[i]}
+                        </option>
+                      ),
+                    )}
+                  </select>
+                </label>
+              ))}
+            </div>
+          )}
           <div className="scroll">
             <table>
               <tbody>
-                {matrix.slice(0, 10).map((a, i) => (
+                {(template
+                  ? matrix
+                      .slice(templateStart, dailyTemplate ? undefined : 506)
+                      .filter(
+                        (a, i) =>
+                          i === 0 ||
+                          (!reportFooter(a) && a.slice(1, 9).some(Boolean)),
+                      )
+                  : matrix.slice(0, 10)
+                ).map((a, i) => (
                   <tr key={i}>
                     {Array.from(a, (x, j) => (
                       <td key={j}>{x}</td>
@@ -939,7 +1443,9 @@ export function ImportSheet() {
             )}
             <button
               className="primary"
-              disabled={!rows.length}
+              disabled={
+                !rows.length || !!errors.length || sheet === "Dropdown Lists"
+              }
               onClick={async () => {
                 if (
                   confirm("Post " + rows.length + " entries?") &&

@@ -45,6 +45,9 @@ function fixture(who: Actor | null) {
     $transaction: async (fn: any) => fn(fake),
     $queryRaw: async () => [],
     settings: {
+      createMany: async () => ({ count: 1 }),
+      findMany: async () => [],
+      deleteMany: async () => ({ count: 0 }),
       findUnique: async ({ where }: any) =>
         where.id === "farm" ? null : { value: { rows: ["private draft"] } },
       upsert: async () => writes.push("draft"),
@@ -105,6 +108,234 @@ function fixture(who: Actor | null) {
   }
   return { send, writes, fake };
 }
+test("restricted profiles cannot fetch published reports or escape through other selectors", async () => {
+  for (const profile of ["Production Manager", "Sales Staff"] as const) {
+    const { send, writes } = fixture({ ...viewer, profile });
+    const snapshot = await (await send()).json();
+    assert.ok(snapshot.entries && !snapshot.data && !snapshot.history);
+    for (const q of [
+      "?activity",
+      "?audit&id=1",
+      "?backup",
+      "?ledger",
+      "?page=history",
+      "?sync",
+      "?book",
+      "?workforce=2026-12",
+    ])
+      assert.equal((await send(q)).status, 403);
+    for (const body of [
+      { action: "excel", id: "approved" },
+      { action: "csv", k: "sales" },
+      { action: "user" },
+      { action: "delete" },
+      { action: "save", k: "accounts", rows: [{}] },
+    ])
+      assert.equal((await send("", body)).status, 403);
+    assert.deepEqual(writes, []);
+  }
+});
+test("audit search and backup history require administration", async () => {
+  for (const who of [viewer, staff])
+    assert.equal((await fixture(who).send("?activity&archives")).status, 403);
+  const { send } = fixture(admin);
+  assert.equal((await send("?activity&after=-1")).status, 400);
+  assert.equal((await send("?activity&search=login")).status, 200);
+});
+test("employee and attendance data require administrator access and current revision", async () => {
+  for (const who of [null, staff, viewer]) {
+    const { send, writes } = fixture(who);
+    const expected = who ? 403 : 401;
+    assert.equal(
+      (await send("?workforce=2020-01&revision=0")).status,
+      expected,
+    );
+    assert.equal((await send("?taxMonth=2020-01&revision=0")).status, expected);
+    for (const action of [
+      "attendance",
+      "employee",
+      "payDraft",
+      "approvePay",
+      "payBalance",
+      "manage",
+    ])
+      assert.equal((await send("", { action, revision: 0 })).status, expected);
+    assert.equal(writes.length, 0);
+  }
+  const { send } = fixture(admin);
+  assert.equal((await send("?workforce=2020-01&revision=0")).status, 200);
+  assert.equal((await send("?workforce=2020-01&revision=1")).status, 409);
+  assert.equal((await send("?workforce=2020-13&revision=0")).status, 400);
+  assert.equal(
+    (await send("", { action: "employee", revision: 1 })).status,
+    409,
+  );
+});
+test("period, bank and statement endpoints enforce roles and snapshot revisions", async () => {
+  const entry = { month: 1, through: "", reason: "Synthetic fiscal year" };
+  const filter = { from: "2027-01-01", to: "2027-01-31" };
+  const pdf = { action: "pdf", k: "earnings", revision: 0, filter };
+  for (const who of [null, viewer, staff]) {
+    const { send, writes } = fixture(who);
+    assert.equal(
+      (await send("", { action: "period", revision: 0, entry })).status,
+      who ? 403 : 401,
+    );
+    if (who !== staff) {
+      assert.equal(
+        (await send("", { action: "bankMatch", revision: 0, entry })).status,
+        who ? 403 : 401,
+      );
+      assert.equal(
+        (await send("", { ...pdf, id: "approved" })).status,
+        who ? 403 : 401,
+      );
+    }
+    assert.equal(writes.length, 0);
+  }
+  const { send } = fixture(staff);
+  assert.equal((await send("", { ...pdf, revision: 9 })).status, 409);
+  assert.equal(
+    (await send("", { ...pdf, filter: { ...filter, to: "2026-01-01" } }))
+      .status,
+    400,
+  );
+  assert.equal((await send("", pdf)).status, 200);
+  assert.equal(
+    (await fixture(admin).send("", { action: "period", revision: 0, entry }))
+      .status,
+    200,
+  );
+});
+test("new master restrictions also apply to direct writes and import cannot overwrite", async () => {
+  const { send, fake, writes } = fixture(staff);
+  fake.settings.findUnique = async () => ({
+    value: { inactive_category: "Retired" },
+  });
+  const r = {
+    id: crypto.randomUUID(),
+    date: "2027-01-05",
+    category: "retired",
+    treatment: "Operating",
+    qty: "1",
+    rate: "12",
+  };
+  for (const action of ["save", "import"]) {
+    const response = await send("", {
+      action,
+      revision: 0,
+      k: "expenses",
+      rows: [r],
+    });
+    assert.equal(response.status, 400);
+    assert.match(await response.text(), /Inactive/);
+  }
+  fake.expenseTransaction.findMany = async () => [r];
+  const overwrite = await send("", {
+    action: "import",
+    revision: 0,
+    k: "expenses",
+    rows: [{ ...r, category: "Test" }],
+  });
+  assert.equal(overwrite.status, 400);
+  assert.match(await overwrite.text(), /cannot replace/);
+  assert.deepEqual(writes, []);
+});
+test("viewer cannot use monthly export to get other expense records", async () => {
+  const { send, writes } = fixture(viewer);
+  assert.equal(
+    (
+      await send("", {
+        action: "excel",
+        id: "approved",
+        k: "expenses",
+        expenseMonth: "2027-01",
+      })
+    ).status,
+    400,
+  );
+  assert.deepEqual(writes, []);
+});
+test("master retirement, duplicate names, approval and invoice boundaries hold on the API", async () => {
+  const { send, fake, writes } = fixture(staff);
+  const expense = {
+    id: crypto.randomUUID(),
+    date: "2027-03-01",
+    category: "Example",
+    qty: "1",
+    rate: "10",
+    approval: "Pending",
+    treatment: "Operating",
+    vendor: "Sample",
+  };
+  fake.settings.findUnique = async () => ({
+    value: { retired_vendor: '["Sample"]' },
+  });
+  const save = (k: string, r: any, decision?: string) =>
+    send("", { action: "save", k, revision: 0, rows: [r], decision });
+  assert.match(await (await save("expenses", expense)).text(), /Inactive/);
+  fake.expenseTransaction.findMany = async () => [expense];
+  assert.match(
+    await (await save("expenses", expense, "Approved")).text(),
+    /Administrator/,
+  );
+  fake.customer.findMany = async () => [
+    { id: crypto.randomUUID(), name: "Example Buyer" },
+  ];
+  assert.match(
+    await (
+      await save("customers", {
+        id: crypto.randomUUID(),
+        name: "example   buyer",
+      })
+    ).text(),
+    /Duplicate master/,
+  );
+  const blocked = await fixture(viewer).send("", {
+    action: "pdf",
+    k: "sales",
+    id: "approved",
+    invoice: expense.id,
+  });
+  assert.equal(blocked.status, 400);
+  assert.deepEqual(writes, []);
+});
+test("only authorized staff post purchases or settlements; finalized days reject the whole purchase", async () => {
+  for (const action of ["purchase", "settle"]) {
+    for (const who of [null, viewer]) {
+      const { send, writes } = fixture(who);
+      assert.equal(
+        (await send("", { action, revision: 0 })).status,
+        who ? 403 : 401,
+      );
+      assert.deepEqual(writes, []);
+    }
+  }
+  const { send, fake, writes } = fixture(staff);
+  fake.supplier.findMany = async () => [{ id: "s", name: "Test" }];
+  fake.report.findFirst = async () => ({ lockKey: "expenses:2027-01-02" });
+  const entry = {
+    id: crypto.randomUUID(),
+    date: "2027-01-02",
+    vendor: "Test",
+    bill: "1",
+    description: "Test material",
+    unit: "bag",
+    qty: "1",
+    rate: "5",
+  };
+  const body = { action: "purchase", revision: 0, entry };
+  assert.match(await (await send("", body)).text(), /finalized/);
+  assert.deepEqual(writes, []);
+  fake.report.findFirst = async () => null;
+  assert.equal((await send("", body)).status, 200);
+  assert.deepEqual(writes, [
+    "draft",
+    "expenseTransaction",
+    "inventoryTransaction",
+    "purchase",
+  ]);
+});
 test("missing configuration and anonymous access fail closed", async () => {
   assert.equal(configured({} as any), false);
   assert.equal(origin({ VERCEL: "1" } as any), null);
@@ -146,6 +377,56 @@ test("disabled, changed, missing and unrecognized principals rejected", () => {
     assert.equal(activeActor(staff.id, v, item), null);
   assert.equal(activeActor("other", v, r), null);
   assert.equal(activeActor(staff.id, undefined, r), null);
+});
+test("sales draft exports stay private, date-bound and outside published history", async () => {
+  const date = "2027-01-02";
+  const request = {
+    action: "pdf",
+    k: "sales",
+    filter: { from: date, to: date },
+    salesDraft: true,
+    key: "draft:someone-else:sales:" + date,
+  };
+  assert.equal((await fixture(null).send("", request)).status, 401);
+  assert.equal((await fixture(viewer).send("", request)).status, 403);
+  const { send, writes, fake } = fixture(staff);
+  const row = {
+    id: "00000000-0000-4000-8000-000000000001",
+    date,
+    batch: "Unlisted",
+    party: "Test buyer",
+    item: "Test crop",
+    stage: "First",
+    qty: "2",
+    rate: "12",
+  };
+  fake.settings.findUnique = async ({ where }: any) =>
+    where.id === "draft:" + staff.id + ":sales:" + date
+      ? { value: { rows: [row] } }
+      : null;
+  const response = await send("", request);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-disposition") || "", /DRAFT_/);
+  row.date = "2027-01-03";
+  assert.equal((await send("", request)).status, 400);
+  assert.deepEqual(writes, ["pdf"]);
+});
+test("payroll exports require administrator, valid month and fresh snapshot; posted profit requires ledger access", async () => {
+  for(const action of ["pdf","excel","csv"]){
+    const request={action,k:"payroll",month:"2026-01",revision:0};
+    for(const actor of [null,viewer,staff]){
+      const {send,writes}=fixture(actor);
+      assert.equal((await send("",request)).status,actor?403:401);
+      assert.deepEqual(writes,[]);
+    }
+    const {send,writes}=fixture(admin);
+    assert.equal((await send("",{...request,revision:1})).status,409);
+    assert.equal((await send("",{...request,month:"2026-13"})).status,400);
+    assert.equal((await send("",request)).status,400);
+    assert.deepEqual(writes,[]);
+  }
+  assert.equal((await fixture(viewer).send("?profitSummary=1&revision=0")).status,403);
+  assert.equal((await fixture(staff).send("?profitSummary=1&revision=2")).status,409);
 });
 test("viewer sees finalized metadata only and can download a finalized spreadsheet", async () => {
   const { send, writes } = fixture(viewer);
@@ -201,6 +482,11 @@ test("accountant can read and save operational rows, cannot administer, read oth
   const { send, writes } = fixture(staff);
   const a = await (await send()).json();
   assert.ok(a.data.sales);
+  assert.deepEqual(await (await send("?sync")).json(), {
+    revision: 0,
+    actor: staff.id,
+    role: staff.role,
+  });
   assert.deepEqual(a.users, []);
   assert.deepEqual(a.logs, []);
   assert.equal((await send("?attachment&id=sample")).status, 200);
@@ -310,12 +596,14 @@ test("backup table allowlist, key absence and denied restore leave data intact",
   assert.throws(() => validateTables({}));
   const { send, writes } = fixture(admin);
   assert.equal((await send("?backup")).status, 503);
-  const restore = () => send("", { action: "restore", revision: 0, backup: {} });
+  const restore = () =>
+    send("", { action: "restore", revision: 0, backup: {} });
   const previous = process.env.DATABASE_URL;
   try {
     delete process.env.DATABASE_URL;
     assert.equal((await restore()).status, 403);
-    process.env.DATABASE_URL = "postgresql://example.pooler.supabase.com/postgres";
+    process.env.DATABASE_URL =
+      "postgresql://example.pooler.supabase.com/postgres";
     assert.equal((await restore()).status, 403);
     process.env.DATABASE_URL = "postgresql://127.0.0.1/test";
     assert.equal((await restore()).status, 503);
@@ -349,7 +637,7 @@ test("draft autosave rechecks account and revision before replacing a draft", as
   const draft = {
     action: "draft",
     key: "draft:" + staff.id + ":rooms",
-    rows: [],
+    rows: [{ name: "Synthetic room" }],
     revision: 0,
   };
   fake.auditLog.findFirst = async () => ({ id: 2 });
@@ -438,8 +726,31 @@ test("repeated register IDs reject the full batch before any write", async () =>
   }
   assert.deepEqual(writes, []);
 });
+test("equal raw material amounts allow different materials but reject duplicate selections", async () => {
+  const { send, writes } = fixture(staff);
+  const first = {
+    id: "00000000-0000-4000-8000-000000000001",
+    date: "2026-01-02",
+    category: "Raw Materials",
+    subcategory: "Urea",
+    treatment: "Operating",
+    qty: "1",
+    rate: "10",
+  };
+  const save = (subcategory: string) =>
+    send("", {
+      action: "save",
+      k: "expenses",
+      revision: 0,
+      rows: [first, { ...first, id: "00000000-0000-4000-8000-000000000002", subcategory }],
+    });
+  assert.match(await (await save("urea")).text(), /Duplicate transaction/);
+  assert.deepEqual(writes, []);
+  assert.equal((await save("Gypsum")).status, 200);
+});
 test("expense batch distinguishes an edit from a duplicate and respects finalized dates", async () => {
   const { send, writes, fake } = fixture(staff);
+  fake.supplier.findMany = async () => [{ id: "s", name: "Fixture" }];
   const row = {
     id: "00000000-0000-4000-8000-000000000001",
     date: "2026-01-02",
@@ -473,4 +784,77 @@ test("expense batch distinguishes an edit from a duplicate and respects finalize
     "expenseTransaction",
     "save",
   ]);
+});
+
+test("one-off daily payee uses expense details without creating a supplier", async () => {
+  const { send, fake } = fixture(staff);
+  const id = "00000000-0000-4000-8000-000000000001";
+  let saved, details;
+  fake.settings.upsert = async ({ create }: any) => {
+    details = create;
+  };
+  fake.expenseTransaction.upsert = async ({ create }: any) => {
+    saved = create.vendor;
+  };
+  const response = await send("", {
+    action: "save",
+    k: "expenses",
+    revision: 0,
+    rows: [
+      {
+        id,
+        date: "2026-01-02",
+        category: "Packaging",
+        vendor: "One-off test firm",
+        qty: "1",
+        rate: "3",
+        treatment: "Operating",
+      },
+    ],
+  });
+  assert.equal(response.status, 200);
+  assert.equal(saved, null);
+  assert.deepEqual(details, {
+    id: "expense-detail:" + id,
+    value: { vendorLabel: "One-off test firm" },
+  });
+});
+
+test("ledger and journal role boundaries are enforced at the API", async () => {
+  for (const who of [viewer, staff, admin]) {
+    const { send } = fixture(who);
+    assert.equal(
+      (await send("?ledger&revision=0")).status,
+      who === viewer ? 403 : 200,
+    );
+    for (const action of [
+      "chart",
+      "countStock",
+      "reverse",
+      "reconcile",
+      "journal",
+    ]) {
+      if (who === viewer || (who === staff && action !== "journal"))
+        assert.equal((await send("", { action, revision: 0 })).status, 403);
+    }
+  }
+  assert.equal((await fixture(staff).send("?ledger&revision=1")).status, 409);
+  assert.equal((await fixture(null).send("?ledger&revision=0")).status, 401);
+});
+
+test("only admins can run health probes and failed checks never include driver details", async () => {
+  for (const who of [null, viewer, staff])
+    assert.equal((await fixture(who).send("?health")).status, who ? 403 : 401);
+  const { send, fake, writes } = fixture(admin);
+  const r = await send("?health");
+  assert.equal(r.status, 200);
+  assert.match(r.headers.get("cache-control")!, /no-store/);
+  assert.equal(typeof (await r.json()).databaseMs, "number");
+  fake.$queryRaw = async () => {
+    throw Error("fixture private detail");
+  };
+  const failed = await send("?health");
+  assert.equal(failed.status, 503);
+  assert.doesNotMatch(await failed.text(), /fixture private detail/);
+  assert.deepEqual(writes, []);
 });

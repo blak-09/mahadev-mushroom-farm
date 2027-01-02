@@ -54,6 +54,24 @@ async function main() {
     );
     if (mode === "empty" || mode === "login-empty") {
       assert.equal(rows.length, 0);
+      if (mode === "login-empty" && process.env.FARM_TEST_BASELINE === "1") {
+        await client.query("CREATE SCHEMA farm");
+        await client.query("SET search_path TO farm");
+        await client.query(fs.readFileSync("prisma/migrations/0001_initial/migration.sql", "utf8"));
+        const owner = new PrismaClient();
+        try {
+          await require("../scripts/farm-schema.cjs")(owner, target.href, true);
+            await owner.$disconnect();
+            await owner.$connect();
+            await require("../scripts/farm-schema.cjs")(owner, target.href, true);
+            await assert.rejects(require("../scripts/farm-schema.cjs")({
+              $queryRawUnsafe: async sql => sql.includes("to_regclass") ?
+                [{ total: 19, tracked: true }] :
+                [{ migration_name: "0001_initial", finished_at: new Date(), checksum: "wrong" }],
+            }, target.href, true), /Migration verification failed/);
+          console.log("Initial schema verified and baselined.");
+        } finally { await owner.$disconnect(); }
+      }
       return;
     }
     assert.equal(rows.length, 19);
@@ -176,11 +194,11 @@ async function main() {
         }),
       );
       assert.equal(invalid.status, 409);
-      assert.match(await invalid.text(), /linked to other entries/);
+      assert.match(await invalid.text(), /already has a registered supplier/);
       assert.deepEqual(await expenses(), saved);
       assert.equal(await db.auditLog.count(), 2);
       console.log(
-        "Foreign-key failure on second edit rolled back the first edit and left the audit log unchanged.",
+        "Supplier protection on second edit preserved both saved expenses and the audit log.",
       );
       console.log(
         "Concurrent revision 0: one committed, one stale write rejected; retry committed.",
@@ -197,6 +215,10 @@ async function main() {
     );
     assert.equal(await db.auditLog.count(), 2);
     assert.equal(await db.user.count(), 1);
+    const postedJournals=async()=> (await db.settings.findMany({where:{id:{startsWith:"ledger:JV-"}},orderBy:{id:"asc"}})).map(v=>v.value)
+    const savedJournals=await postedJournals()
+    assert.equal(savedJournals.length,2)
+    assert.deepEqual(savedJournals.map(j=>j.source).sort(),ids.map(id=>"expenses:"+id).sort())
     if (mode === "restore") {
       console.log(
         "Cold backup restored independently: migration, synthetic actor, two audit events and both expenses totaling 42 verified.",
@@ -226,7 +248,26 @@ async function main() {
       assert.equal(await db.auditLog.count(), 2);
       console.log(
         "Application archive round trip restored complete expense rows using public test vector.",
-      );
+      );assert.deepEqual(await postedJournals(),savedJournals);console.log("Both source-linked journals persisted through cold restore and archive replacement.")
+      const { copyFarm } = require("../scripts/farm-copy.cjs");
+      const destination = new PrismaClient();
+      try {
+        await destination.$executeRawUnsafe("CREATE SCHEMA synthetic_copy");
+        const sql = fs.readFileSync("prisma/migrations/0001_initial/migration.sql", "utf8");
+        await destination.$transaction(async tx => {
+          await tx.$executeRawUnsafe("SET LOCAL search_path TO synthetic_copy");
+          for (const statement of sql.split(";").slice(1))
+            if (statement.trim()) await tx.$executeRawUnsafe(statement);
+        });
+        const copy = finish => copyFarm(db, destination, finish, "synthetic_copy");
+        await assert.rejects(copy(() => { throw Error("test rollback"); }), /test rollback/);
+        await copy(() => {});
+        await assert.rejects(copy(() => {}), /transfer check failed/);
+        const [row] = await destination.$queryRawUnsafe(
+          'SELECT nextval(\'synthetic_copy."AuditLog_id_seq"\') AS next');
+        assert.equal(row.next, 3n);
+        console.log("Farm transfer verified, including rollback, sequence and overwrite refusal.");
+      } finally { await destination.$disconnect(); }
     }
   } finally {
     await db.$disconnect();

@@ -1,9 +1,14 @@
+// CONTEXT is a Netlify build variable. Only inline a non-secret deployment marker.
+const netlify = process.env.NETLIFY === "true";
+const production = netlify && process.env.CONTEXT === "production" &&
+  !process.env.NETLIFY_PREVIEW_SERVER && !process.env.NETLIFY_DEV;
 export default {
+  env: { FARM_BUILD_TARGET: netlify ? (production ? "netlify-production" : "blocked") : "standard" },
   outputFileTracingRoot: process.cwd(),
   outputFileTracingIncludes: {
-    "/*": ["./prisma/supabase-ca.crt"],
-    "/api/**/*": ["./prisma/supabase-ca.crt"],
-    "/api/farm": ["./public/logo.png", "./node_modules/pdfkit/js/data/**/*"],
+    "/*": ["./prisma/supabase-ca.crt", "./node_modules/.prisma/client/*.so.node"],
+    "/api/**/*": ["./prisma/supabase-ca.crt", "./node_modules/.prisma/client/*.so.node"],
+    "/api/farm": ["./prisma/supabase-ca.crt", "./node_modules/.prisma/client/*.so.node", "./public/logo.png", "./node_modules/pdfkit/js/data/**/*"],
   },
   devIndicators: false,
   serverExternalPackages: ["pdfkit", "exceljs"],

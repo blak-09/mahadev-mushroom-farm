@@ -1,6 +1,6 @@
 // Static checks. No environment file, database, credential generation or deployment.
 import { build } from "esbuild";
-import { readFileSync, readdirSync, existsSync } from "node:fs";
+import { readFileSync, readdirSync, existsSync, realpathSync, statSync } from "node:fs";
 import assert from "node:assert/strict";
 import path from "node:path";
 const text = (p) => readFileSync(p, "utf8");
@@ -54,7 +54,12 @@ for (const file of [
   ".vercel/project.json",
 ])
   assert(!allowed(file), file);
+const config = JSON.parse(text("vercel.json"));
+assert.equal(config.git.deploymentEnabled["backend/postgres-checks"], false);
+assert.equal(config.env, undefined);
 const files = [
+  "vercel.json",
+  "prisma/supabase-ca.crt",
   "auth.ts",
   "next.config.mjs",
   "postcss.config.mjs",
@@ -68,7 +73,12 @@ const files = [
   "public/farm.svg",
   ...["app", "lib"].flatMap((d) =>
     readdirSync(d, { recursive: true, withFileTypes: true })
-      .filter((x) => x.isFile())
+      .filter((x) => {
+        // OneDrive can report regular source files as reparse points.
+        const file = path.join(x.parentPath, x.name);
+        assert.equal(realpathSync(file), path.join(realpathSync("."), file));
+        return statSync(file).isFile();
+      })
       .map((x) =>
         path
           .relative(".", path.join(x.parentPath, x.name))
@@ -77,6 +87,7 @@ const files = [
       ),
   ),
 ];
+assert(files.includes("app/api/farm/route.ts") && files.includes("lib/security.ts"));
 for (const file of files) {
   assert(allowed(file) && existsSync(file), file);
   if (file.endsWith(".png")) continue;

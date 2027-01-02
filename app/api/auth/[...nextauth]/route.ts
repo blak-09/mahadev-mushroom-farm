@@ -1,6 +1,7 @@
 import { handlers } from "../../../../auth";
 import { configured, trusted } from "../../../../lib/security";
 import type { NextRequest } from "next/server";
+import { monitor } from "../../../../lib/monitor";
 export const runtime = "nodejs";
 async function handle(req: NextRequest) {
   if (!configured()) return new Response(null, { status: 503 });
@@ -18,4 +19,5 @@ async function handle(req: NextRequest) {
   }
   return req.method === "GET" ? handlers.GET(req) : handlers.POST(req);
 }
-export { handle as GET, handle as POST };
+const monitored = monitor("auth", handle);
+export { monitored as GET, monitored as POST };

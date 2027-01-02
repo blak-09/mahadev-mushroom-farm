@@ -46,7 +46,21 @@ export function validateTables(data: any) {
     Object.keys(data).length !== tables.length ||
     tables.some((t) => !Object.hasOwn(data, t) || !Array.isArray(data[t])) ||
     data.settings.some(
-      (r: any) => r.id !== "farm" && !r.id.startsWith("draft:"),
+      (r: any) =>
+        r.id !== "farm" &&
+        !/^finance:(period|bank:[a-f0-9-]{36})$/.test(r.id) &&
+        !/^ops:(profile|asset:[A-Z0-9][A-Z0-9_-]{0,31}|(budget|tax):[a-f0-9]{64})$/.test(
+          r.id,
+        ) &&
+        !/^hr:pay:\d{4}-\d{2}:[A-Z0-9][A-Z0-9_-]{0,31}$/.test(r.id) &&
+        !/^hr:(employee|day:\d{4}-\d{2}-\d{2}):[A-Z0-9][A-Z0-9_-]{0,31}$/.test(
+          r.id,
+        ) &&
+        !/^ledger:(chart|JV-\d{8})$/.test(r.id) &&
+        !/^(stock|harvest|batch|expense|sale|account|payment|customer|supplier)-detail:[a-f0-9-]{36}$/i.test(
+          r.id,
+        ) &&
+        !r.id.startsWith("draft:"),
     )
   )
     throw new Denied(400, "Unexpected backup structure");
@@ -86,7 +100,23 @@ export async function replaceArchive(
       m === "settings"
         ? {
             where: {
-              OR: [{ id: "farm" }, { id: { startsWith: "draft:" } }],
+              OR: [
+                { id: { startsWith: "stock-detail:" } },
+                { id: { startsWith: "harvest-detail:" } },
+                { id: { startsWith: "batch-detail:" } },
+                { id: { startsWith: "customer-detail:" } },
+                { id: { startsWith: "supplier-detail:" } },
+                { id: { startsWith: "payment-detail:" } },
+                { id: { startsWith: "account-detail:" } },
+                { id: { startsWith: "sale-detail:" } },
+                { id: { startsWith: "expense-detail:" } },
+                { id: { startsWith: "ledger:" } },
+                { id: { startsWith: "finance:" } },
+                { id: { startsWith: "hr:" } },
+                { id: { startsWith: "ops:" } },
+                { id: "farm" },
+                { id: { startsWith: "draft:" } },
+              ],
             },
           }
         : {},

@@ -1,3 +1,6 @@
+import { operations } from "./operations";
+import { agingReport } from "./outstanding";
+import { packTotal } from "./summary";
 import {
   Row,
   Data,
@@ -13,11 +16,11 @@ import {
   NA,
   csr,
   register,
-  inventory,
   dec,
   dateFields,
 } from "./farm";
 export type Table = {
+  sheetLayout?: boolean;
   widths?: number[];
   title: string;
   cols: string[];
@@ -30,14 +33,48 @@ export type Table = {
 export function filterData(d: Data, f: Row) {
   const o: Data = {};
   for (const [k, a] of Object.entries(d))
-    o[k] = a.filter(
-      (r) =>
+    o[k] = a.filter((r) => {
+      if (k === "sales" || k === "expenses") {
+        if (f.paymentStatus && (r.state || r.status) !== f.paymentStatus)
+          return false;
+        if (f.paymentMode && r.method !== f.paymentMode) return false;
+        if (k === "expenses" && f.department && r.department !== f.department)
+          return false;
+      }
+      return (
         (!r.date || (r.date >= f.from && r.date <= f.to)) &&
         ["batch", "room", "party", "stage", "item", "vendor", "category"].every(
           (x) => !f[x] || !(x in r) || r[x] === f[x],
-        ),
-    );
+        )
+      );
+    });
   return o;
+}
+export function cashDocuments(d: Data, side: string): Row[] {
+  const cash = d.accounts.filter((a) => a.side === side);
+  for (const r of d.payments)
+    if (!r.settlementId && r.direction === side)
+      cash.push({
+        ...r,
+        counterparty: r.party,
+        account: r.account || "",
+        available: "0",
+      });
+  for (const r of [...d.sales, ...d.expenses]) {
+    if (!+r.initial) continue;
+    const direction = !!r.party !== !!r.returnOf ? "In" : "Out";
+    if (direction === side)
+      cash.push({
+        ...r,
+        counterparty: r.party || r.vendor || "",
+        account: r.account || "",
+        reference: r.reference || r.bill || r.id.slice(0, 8),
+        amount: dec(r.initial).abs().toString(),
+        available: "0",
+        notes: r.returnOf ? "Refund" : "Paid at entry",
+      });
+  }
+  return cash.sort((a, b) => a.date.localeCompare(b.date));
 }
 export function metrics(d: Data) {
   const { sales: s, expenses: e, harvest: h } = d;
@@ -65,11 +102,18 @@ export function metrics(d: Data) {
   const receipts = dec(sum(s, "initial"))
     .plus(
       sum(
-        d.payments.filter((p) => p.direction === "In"),
+        d.accounts.filter((a) => a.side === "In"),
+        "amount",
+      ),
+    )
+    .plus(
+      sum(
+        d.payments.filter((p) => !p.settlementId && p.direction === "In"),
         "amount",
       ),
     )
     .toString();
+  const surplus = net(dec(revenue).plus(income).toString(), operating);
   return {
     revenue,
     qty,
@@ -82,10 +126,24 @@ export function metrics(d: Data) {
     average: ratio(revenue, qty),
     wasteRate: ratio(waste, gross, 100),
     income,
-    surplus: net(dec(revenue).plus(income).toString(), operating),
+    surplus,
+    surplusRate: ratio(surplus, revenue, 100),
+    operatingPerKg: ratio(operating, production),
   };
 }
 export function report(all: Data, k: string, f: Row): Table {
+  if (
+    [
+      "inventory",
+      "stockLedger",
+      "wastage",
+      "wasteMonth",
+      "wasteBatch",
+      "batchCosts",
+    ].includes(k)
+  )
+    return operations(all, k, f);
+  if (k === "receivables" || k === "payables") return agingReport(all, k, f);
   const d = filterData(all, f),
     m = metrics(d);
   let title = names[k] || k,
@@ -94,7 +152,93 @@ export function report(all: Data, k: string, f: Row): Table {
     totals: string[] = [];
   const { from, to } = f;
   if (k === "sales" && from === to) title = "Sales Report :- " + fmt(from);
-  if (k === "csr") {
+  if (k === "purchases") {
+    const a = d.expenses.filter((r) => r.purchase);
+    cols = [
+      "Date",
+      "Number",
+      "Type",
+      "Supplier",
+      "Material",
+      "Quantity",
+      "Unit",
+      "Rate",
+      "Discount",
+      "Tax",
+      "Amount",
+      "Paid",
+      "Pending",
+      "Status",
+    ];
+    rows = a.map((r) => [
+      fmt(r.date),
+      r.bill,
+      r.purchase,
+      r.vendor,
+      r.description,
+      r.qty,
+      r.unit,
+      r.rate,
+      r.discount,
+      r.tax,
+      r.amount,
+      r.paid,
+      r.pending,
+      r.state,
+    ]);
+    totals = [
+      "Total",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      sum(a, "discount"),
+      sum(a, "tax"),
+      sum(a, "amount"),
+      sum(a, "paid"),
+      sum(a, "pending"),
+      "",
+    ];
+  } else if (k === "receipts" || k === "payouts") {
+    const side = k === "receipts" ? "In" : "Out",
+      a = cashDocuments(d, side);
+    cols = [
+      "Date",
+      "Number",
+      "Party",
+      "Account",
+      "Method",
+      "Reference",
+      "Amount",
+      "Advance",
+      "Notes",
+    ];
+    rows = a.map((r) => [
+      fmt(r.date),
+      r.id.slice(0, 8),
+      r.counterparty,
+      r.account,
+      r.method,
+      r.reference,
+      r.amount,
+      r.available,
+      r.notes,
+    ]);
+    totals = [
+      "Total",
+      "",
+      "",
+      "",
+      "",
+      "",
+      sum(a, "amount"),
+      sum(a, "available"),
+      "",
+    ];
+  } else if (k === "csr") {
     title = f.batch
       ? f.batch +
         " " +
@@ -133,7 +277,7 @@ export function report(all: Data, k: string, f: Row): Table {
     ["monthly", "annual", "monthlyExpenses", "annualExpenses"].includes(k)
   ) {
     const expense = k.includes("Expenses"),
-      a = expense ? d.expenses : d.sales;
+      a = expense ? d.expenses.filter((r) => !r.purchase) : d.sales;
     cols = [
       k.startsWith("annual") ? "Month" : "Date",
       expense ? "Quantity" : "Sales Qty. (Kg)",
@@ -188,25 +332,14 @@ export function report(all: Data, k: string, f: Row): Table {
         ]);
     }
   } else if (k === "category") {
-    cols = ["Expense Category", "Purchases", "Total (Rs)"];
+    d.expenses = d.expenses.filter((r) => !r.purchase);
+    cols = ["Expense Category", "Entries", "Total (Rs)"];
     rows = group(d.expenses, "category").map(([x, a]) => [
       x,
       String(a.length),
       sum(a, "amount"),
     ]);
-    totals = ["Total", String(d.expenses.length), m.expenses];
-  } else if (k === "inventory") {
-    cols = [
-      "Item",
-      "Batch",
-      "Unit",
-      "Received incl. opening",
-      "Issued",
-      "Closing",
-    ];
-    rows = inventory(all)
-      .filter((r) => !f.batch || r.batch === f.batch)
-      .map((r) => [r.item, r.batch, r.unit, r.received, r.issued, r.balance]);
+    totals = ["Total", String(d.expenses.length), sum(d.expenses, "amount")];
   } else if (k === "customer" || k === "supplier") {
     const cust = k === "customer",
       field = cust ? "party" : "vendor";
@@ -229,13 +362,19 @@ export function report(all: Data, k: string, f: Row): Table {
       )) {
         events.push({
           date: r.date,
-          ref: r.id.slice(0, 8),
-          type: cust ? "Sale" : "Purchase",
+          ref: r.bill || r.id.slice(0, 8),
+          type: r.returnOf
+            ? "Credit note"
+            : cust
+              ? "Sale"
+              : r.purchase || "Expense",
           charge: r.amount,
           paid: r.initial,
           status: r.state,
         });
-        for (const x of all.payments.filter((x) => x.invoice === r.id))
+        for (const x of all.payments.filter(
+          (x) => !x.settlementId && x.invoice === r.id,
+        ))
           events.push({
             date: x.date,
             ref: x.reference,
@@ -245,6 +384,16 @@ export function report(all: Data, k: string, f: Row): Table {
             status: "",
           });
       }
+      for (const h of all.accounts)
+        if (h.side === (cust ? "In" : "Out") && h.counterparty === p.name)
+          events.push({
+            date: h.date,
+            ref: h.reference,
+            type: h.movement,
+            charge: "0",
+            paid: h.amount,
+            status: +h.available ? "Advance" : "Allocated",
+          });
       let first = true;
       for (const e of events.sort((a, b) => a.date.localeCompare(b.date))) {
         if (e.date >= from && first) {
@@ -337,7 +486,9 @@ export function report(all: Data, k: string, f: Row): Table {
       ["Profit margin", NA],
     ];
   } else {
-    const a = d[k === "wastage" ? "harvest" : k] || [];
+    const a = (d[k === "wastage" ? "harvest" : k] || []).filter(
+      (r) => k !== "expenses" || !r.purchase,
+    );
     const keys =
       k === "sales"
         ? [
@@ -378,14 +529,11 @@ export function report(all: Data, k: string, f: Row): Table {
                     : r[x] || "",
       ),
     );
-    const mixed = a.some((r) => r.boxes && !known(r.boxes) && r.boxes !== "NA");
     totals = keys.map((x, i) =>
       i === 0
         ? "Total"
         : x === "boxes"
-          ? mixed
-            ? "Mixed"
-            : sum(a, x)
+          ? packTotal(a)
           : [
                 "qty",
                 "amount",

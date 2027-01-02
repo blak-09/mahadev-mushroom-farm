@@ -1,3 +1,4 @@
+import { stockCheck, valuation } from "./stock-cost";
 import Decimal from "decimal.js";
 import { z } from "zod";
 Decimal.set({ precision: 40 });
@@ -17,6 +18,9 @@ export const models: Row = {
   accounts: "accountTransaction",
 };
 export const names: Row = {
+  purchases: "Purchases",
+  receipts: "Receipts",
+  payouts: "Payments",
   rooms: "Room Management",
   batches: "Batch Management",
   flush: "Flush Management",
@@ -35,12 +39,18 @@ export const names: Row = {
   csr: "Cumulative Sales Report",
   wastage: "Wastage Management",
   inventory: "Inventory Management",
+  stockLedger: "Stock Ledger",
+  batchCosts: "Batch Costs & Yield",
+  wasteMonth: "Monthly Wastage",
+  wasteBatch: "Batch Wastage",
   customer: "Customer Ledger",
   supplier: "Supplier Ledger",
+  receivables: "Customer Receivables",
+  payables: "Supplier Payables",
   cash: "Cash Book",
   bank: "Bank Book",
   upi: "UPI Register",
-  profit: "Profit & Loss",
+  profit: "Operating Summary",
   batch: "Batch-wise Report",
   room: "Room-wise Report",
   stage: "Flush-wise Report",
@@ -58,20 +68,49 @@ export const books: Record<string, string[]> = {
 };
 export const fields: Row = {
   rooms: "name capacity status notes",
-  batches: "name room date item expected actual stage target status notes",
+  batches: "name room date item expected actual stage target status notes bags",
   flush: "batch stage date end status",
-  customers: "name address phone opening creditLimit terms notes",
-  suppliers: "name address phone opening terms notes",
-  stock: "date item batch movement qty unit notes",
-  harvest: "date batch stage item gross waste net time notes",
+  customers:
+    "name address phone opening creditLimit terms notes email customerType",
+  suppliers: "name address phone opening terms notes supplierCategory",
+  stock:
+    "date item batch movement qty unit notes stockGroup unitCost expiry useBatch reason department",
+  harvest:
+    "date batch stage item gross waste net time notes grade quality unitCost expiry reason department",
   sales:
-    "batch stage item party address packing boxes qty rate amount status initial method due",
+    "batch stage item party address packing boxes qty rate amount status initial method due discount reference notes sourceRow",
   expenses:
-    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due",
+    "date category description vendor batch room qty unit rate amount method status initial pending bill attachment notes treatment due expenseType payer department subcategory employee account sourceRow repeat approval costType",
   payments: "date invoice reference amount method notes",
   accounts: "date movement method destination amount notes",
 };
 export const label: Row = {
+  company: "Company name",
+  contact: "Phone / contact",
+  companyEmail: "Company email",
+  defaultTerms: "Default terms for new customers and suppliers",
+  invoicePrefix: "Invoice prefix",
+  reportFooter: "PDF footer",
+  bags: "Bags",
+  stockGroup: "Stock category",
+  unitCost: "Unit cost (INR)",
+  expiry: "Expiry",
+  useBatch: "Consumed by batch",
+  grade: "Classification",
+  quality: "Quality",
+  reason: "Loss reason",
+  costType: "Production allocation",
+  discount: "Discount (Rs)",
+  repeat: "Repeat",
+  approval: "Review",
+  expenseType: "Expense Type",
+  payer: "Payer Name",
+  department: "Department",
+  subcategory: "Subcategory",
+  employee: "Employee",
+  account: "Payment Account",
+  sourceRow: "Source row",
+  serial: "S.No.",
   name: "Name / ID",
   capacity: "Capacity (kg)",
   status: "Status",
@@ -85,6 +124,9 @@ export const label: Row = {
   target: "Target (kg)",
   batch: "Batch & Room",
   address: "Address",
+  email: "Email",
+  customerType: "Customer type",
+  supplierCategory: "Supplier category",
   phone: "Phone",
   opening: "Opening Balance",
   creditLimit: "Credit Limit",
@@ -119,12 +161,43 @@ export const defaults: Row = {
   company: "MAHADEV MUSHROOM FARM",
   address: "Jamshedpur, Jharkhand",
   contact: "",
+  companyEmail: "",
+  defaultTerms: "",
+  invoicePrefix: "",
+  reportFooter: "",
   item: "Button Mushroom,Oyster Mushroom,Milky Mushroom",
   stage: "1st,2nd,3rd,4th",
   packing: "Peti (15 Kg),Plastic,PB",
   method: "Cash,UPI,Bank Transfer,Cheque,Other",
   category:
     "Mushroom Spawn,Compost,Raw Materials,Labour,Salary,Electricity,Water,Packaging,Transportation,Fuel,Machinery,Maintenance,Cleaning,Chemicals,Rent,Office Expenses,Other Expenses",
+  rawMaterial: [
+    "Wheat Straw (Bhusha)",
+    "Chicken Manure",
+    "Urea",
+    "Gypsum",
+    "Ammonium Sulphate",
+    "Binola Khali",
+    "Chowker",
+    "Cocopith",
+    "Newspaper",
+    "Spwan Seed",
+    "Compost Bag",
+    "Chunna",
+    "Bavistin",
+    "Kavach",
+    "Veradix",
+    "Stepto Plus",
+    "Nuvan",
+    "Bleaching Powder",
+    "Formalin",
+    "Punnet",
+    "Wrapping Roll",
+    "PP plastic",
+    "Thermacol Packing Box",
+    "Packing Tape",
+    "Blade",
+  ].join(","),
   low: "5",
   high: "10",
   policy: "Valuation and cost allocation pending approval",
@@ -143,13 +216,14 @@ export const today = () =>
 export const fmt = (s: string) => s?.split("-").reverse().join("-") || "";
 export const shift = (s: string, n: number) =>
   new Date(Date.parse(s) + n * 86400000).toISOString().slice(0, 10);
-export function range(key: string, t = today()) {
+export function range(key: string, t = today(), startMonth = 4) {
   const m = t.slice(0, 7) + "-01",
     y = +t.slice(0, 4),
     i = +t.slice(5, 7);
   const r: Record<string, string[]> = {
     Today: [t, t],
     Yesterday: [shift(t, -1), shift(t, -1)],
+    "Last 30 Days": [shift(t, -29), t],
     "Last 7 Days": [shift(t, -6), t],
     "This Month": [m, t],
     "Last Month": [shift(m, -1).slice(0, 7) + "-01", shift(m, -1)],
@@ -160,7 +234,13 @@ export function range(key: string, t = today()) {
         "-01",
       t,
     ],
-    "This Financial Year": [(i < 4 ? y - 1 : y) + "-04-01", t],
+    "This Financial Year": [
+      (i < startMonth ? y - 1 : y) +
+        "-" +
+        String(startMonth).padStart(2, "0") +
+        "-01",
+      t,
+    ],
     "All Dates": ["1900-01-01", "9999-12-31"],
   };
   return r[key] || [t, t];
@@ -186,7 +266,14 @@ export const group = (a: Row[], k: string) =>
     string,
     Row[],
   ][];
-export const dateFields = ["date", "expected", "actual", "due", "end"];
+export const dateFields = [
+  "date",
+  "expiry",
+  "expected",
+  "actual",
+  "due",
+  "end",
+];
 export const statuses = [
   "Unknown",
   "Unpaid",
@@ -206,7 +293,15 @@ export const choices = (k: string) =>
             "Maintenance",
           ]
         : k === "batches" || k === "flush"
-          ? ["Planned", "Active", "Harvesting", "Completed", "Cancelled"]
+          ? [
+              "Planned",
+              "In Progress",
+              "Ready for Harvest",
+              "Active",
+              "Harvesting",
+              "Completed",
+              "Cancelled",
+            ]
           : statuses,
     movement:
       k === "stock"
@@ -226,6 +321,8 @@ export const choices = (k: string) =>
             "Adjustment +",
             "Adjustment -",
           ],
+    stockGroup: ["Raw Materials", "Packaging Materials", "Finished Goods"],
+    costType: ["Labour", "Electricity", "Other production"],
     treatment: [
       "Operating",
       "Inventory",
@@ -278,6 +375,9 @@ export function clean(k: string, input: Row) {
         "rate",
         "opening",
         "creditLimit",
+        "unitCost",
+        "bags",
+        "discount",
         "initial",
         "amount",
       ].includes(f)
@@ -309,9 +409,37 @@ export function clean(k: string, input: Row) {
     suppliers: "name",
   };
   for (const f of required[k].split(" ")) check(r[f], label[f] + " required");
+  if (r.bags)
+    check(/^[1-9]\d*$/.test(r.bags), "Enter a positive whole bag count");
+  if (r.expiry) check(r.expiry >= r.date, "Expiry precedes receipt");
+  if (k === "batches")
+    for (const day of [r.expected, r.actual])
+      check(!day || day >= r.date, "Harvest precedes batch start");
+  if (k === "stock") {
+    if (r.useBatch)
+      check(r.movement === "Used", "Only usage can be allocated to production");
+    if (["Used", "Wastage", "Adjustment -"].includes(r.movement))
+      check(
+        !r.unitCost && !r.expiry,
+        "Issue costs and expiry come from receipts",
+      );
+    if (r.movement === "Wastage")
+      check(r.reason || r.notes, "Enter a wastage reason");
+  }
+  if (r.costType)
+    check(
+      r.batch && r.treatment === "Operating",
+      "Allocate only operating costs with a batch",
+    );
+  if (r.email)
+    check(z.string().email().safeParse(r.email).success, "Invalid email");
   if (r.qty) check(+r.qty > 0, "Quantity must be positive");
   if (k === "sales" || k === "expenses") {
     r.amount = dec(r.qty).times(r.rate).toFixed(2);
+    if (k === "sales" && r.discount) {
+      check(dec(r.discount).lte(r.amount), "Discount exceeds gross sale");
+      r.amount = dec(r.amount).minus(r.discount).toFixed(2);
+    }
     r.status ||= "Unknown";
     if (r.status === "Paid") r.initial = r.amount;
     check(dec(r.initial).lte(r.amount), "Payment exceeds invoice");
@@ -341,6 +469,13 @@ export function enrich(d: Data, end = "9999-12-31") {
     out[k] = d[k]
       .filter((r) => !r.date || r.date <= end)
       .map((r) => ({ ...r }));
+  out.expenses = out.expenses.filter(
+    (r) => !["Pending", "Rejected"].includes(r.approval),
+  );
+  const credits = Map.groupBy(
+    [...out.sales, ...out.expenses].filter((r) => r.returnOf),
+    (r) => r.returnOf,
+  );
   const batches = new Map(out.batches.map((r) => [r.name, r])),
     invoices = new Map([...out.sales, ...out.expenses].map((r) => [r.id, r]));
   const receipts = Map.groupBy(out.payments, (p) => p.invoice),
@@ -356,6 +491,18 @@ export function enrich(d: Data, end = "9999-12-31") {
           .toString();
         r.pending =
           r.status === "Unknown" && !+r.paid ? NA : net(r.amount, r.paid);
+        if (r.returnOf) {
+          r.pending = "0";
+          r.state = "Returned";
+          continue;
+        }
+        const reductions = credits.get(r.id) || [];
+        if (reductions.length) {
+          r.credited = dec(sum(reductions, "initial"))
+            .minus(sum(reductions, "amount"))
+            .toString();
+          r.pending = net(r.pending, r.credited);
+        }
         r.state =
           r.pending === NA
             ? "Unknown"
@@ -373,56 +520,45 @@ export function enrich(d: Data, end = "9999-12-31") {
     r.party = inv?.party || inv?.vendor || "";
     r.direction = inv?.party ? "In" : "Out";
   }
+  const linked = Map.groupBy(
+    out.payments.filter((p) => p.settlementId),
+    (p) => p.settlementId,
+  );
+  for (const a of out.accounts)
+    if (a.side)
+      a.available = net(a.amount, sum(linked.get(a.id) || [], "amount"));
   return out;
 }
 export function inventory(d: Data) {
-  const rows: Row[] = [];
-  for (const [k, f, sign] of [
-    ["harvest", "net", 1],
-    ["sales", "qty", -1],
-    ["stock", "qty", 1],
-  ] as const)
-    for (const r of d[k]) {
-      const unit = r.unit || "kg",
-        key = JSON.stringify([r.batch, r.item, unit.toLowerCase()]);
-      let a = rows.find((x) => x.key === key);
-      if (!a) {
-        a = {
-          key,
-          batch: r.batch,
-          item: r.item,
-          unit,
-          balance: "0",
-          received: "0",
-          issued: "0",
-        };
-        rows.push(a);
-      }
-      const neg =
-          sign < 0 || ["Used", "Adjustment -", "Wastage"].includes(r.movement),
-        side = neg ? "issued" : "received";
-      a[side] =
-        known(r[f]) && known(a[side]) ? dec(a[side]).plus(r[f]).toString() : NA;
-      a.balance = net(a.received, a.issued);
-    }
-  return rows;
+  return valuation(d).pools;
 }
 export function validate(d: Data) {
   const full = enrich(d);
   const byBatch = new Map(d.batches.map((r) => [r.name, r])),
-    byInvoice = new Map([...d.sales, ...d.expenses].map((r) => [r.id, r.date]));
+    byInvoice = new Map(
+      [
+        ...full.sales.filter((r) => !r.returnOf),
+        ...full.expenses.filter((r) => !r.returnOf),
+      ].map((r) => [r.id, r.date]),
+    );
   for (const r of [
     ...full.harvest,
     ...full.sales,
     ...full.stock,
     ...full.expenses,
-  ])
+  ]) {
+    if (r.useBatch)
+      check(
+        byBatch.has(r.useBatch) && byBatch.get(r.useBatch)!.date <= r.date,
+        "Choose a valid consuming batch",
+      );
     if (r.batch) {
       const b = byBatch.get(r.batch);
       check(b && b.date <= r.date, "Select a batch active by this date");
       if (r.item && r.unit === undefined)
         check(b.item === r.item, "Item must match batch");
     }
+  }
   for (const p of d.payments)
     check(
       byInvoice.has(p.invoice) && byInvoice.get(p.invoice)! <= p.date,
@@ -430,41 +566,23 @@ export function validate(d: Data) {
     );
   for (const r of [...full.sales, ...full.expenses])
     check(!(Number(r.pending) < 0), "Total payments exceed invoice");
-  const events = [
-    ...full.harvest.map((r) => ({ ...r, delta: r.net })),
-    ...full.sales.map((r) => ({ ...r, delta: "-" + r.qty })),
-    ...full.stock.map((r) => ({
-      ...r,
-      delta:
-        (["Used", "Adjustment -", "Wastage"].includes(r.movement) ? "-" : "") +
-        r.qty,
-    })),
-  ] as Row[];
-  const balances = new Map<string, Decimal>();
-  for (const r of events.sort(
-    (a, b) =>
-      a.date.localeCompare(b.date) ||
-      Number(a.delta.startsWith("-")) - Number(b.delta.startsWith("-")),
-  )) {
-    if (!known(r.delta)) continue;
-    const key = JSON.stringify([
-      r.batch,
-      r.item,
-      (r.unit || "kg").toLowerCase(),
-    ]);
-    const balance = (balances.get(key) || dec(0)).plus(r.delta);
-    check(
-      balance.gte(0),
-      "Insufficient verified stock for " +
-        r.item +
-        " " +
-        r.batch +
-        " on " +
-        fmt(r.date) +
-        ". Record harvest or opening stock first.",
-    );
-    balances.set(key, balance);
-  }
+  const headers = new Map(
+    full.accounts.filter((a) => a.side).map((a) => [a.id, a]),
+  );
+  for (const a of headers.values())
+    check(dec(a.available).gte(0), "Advance over-allocated");
+  for (const p of full.payments)
+    if (p.settlementId) {
+      const header = headers.get(p.settlementId);
+      check(
+        header &&
+          header.side === p.direction &&
+          header.counterparty === p.party &&
+          p.date >= header.date,
+        "Allocation mismatch",
+      );
+    }
+  stockCheck(full);
 }
 export function register(d: Data) {
   const rows: Row[] = [];
@@ -480,15 +598,23 @@ export function register(d: Data) {
         date: r.date,
         reference: r.reference || r.id.slice(0, 8),
         party,
+        movement: r.movement || "",
         method,
         debit: incoming ? amount : "0",
         credit: incoming ? "0" : amount,
       });
   }
-  for (const r of d.sales) add(r, r.initial, true, r.party);
-  for (const r of d.expenses) add(r, r.initial, false, r.vendor);
-  for (const r of d.payments) add(r, r.amount, r.direction === "In", r.party);
+  for (const r of d.sales)
+    add(r, dec(r.initial).abs().toString(), !r.returnOf, r.party);
+  for (const r of d.expenses)
+    add(r, dec(r.initial).abs().toString(), !!r.returnOf, r.vendor);
+  for (const r of d.payments)
+    if (!r.settlementId) add(r, r.amount, r.direction === "In", r.party);
   for (const r of d.accounts) {
+    if (r.side) {
+      add(r, r.amount, r.side === "In", r.counterparty);
+      continue;
+    }
     add(
       r,
       r.amount,

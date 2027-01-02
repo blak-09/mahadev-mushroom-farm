@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState, useMemo } from "react";
 import {
   AreaChart,
   Area,
@@ -42,7 +42,8 @@ import {
   names,
   known,
 } from "../lib/farm";
-import { metrics, filterData } from "../lib/reports";
+import { outstanding } from "../lib/outstanding";
+import { metrics, filterData, cashDocuments } from "../lib/reports";
 const colors = [
   "#18734a",
   "#eca94b",
@@ -55,10 +56,11 @@ const trends = [
   "Sales vs Expenses",
   "Daily Sales Trend",
   "Monthly Revenue Trend",
-  "Profit & Loss Trend",
+  "Operating surplus trend",
   "Production vs Sales",
   "Wastage Trend",
   "Average Selling Price Trend",
+  "Receipts vs payments",
 ];
 const segments = [
   "Expense Category Breakdown",
@@ -67,6 +69,7 @@ const segments = [
   "Flush-wise Production",
   "Customer-wise Revenue",
   "Payment Status Distribution",
+  "Product-wise Sales",
 ];
 export default function Dashboard() {
   const { d, raw, go, f, state } = useFarm(),
@@ -74,8 +77,54 @@ export default function Dashboard() {
     [trend, line] = useState(0),
     [segment, pie] = useState(0),
     [tab, switchTab] = useState(0);
-  const a = filterData(d, f),
-    m = metrics(a),
+  const a = filterData(d, f);
+  const purchases = a.expenses.filter((r) => r.purchase);
+  const receipts = cashDocuments(a, "In"),
+    payouts = cashDocuments(a, "Out");
+  const pools = useMemo(() => inventory(d), [d]);
+  const query = new URLSearchParams({
+    profitSummary: "1",
+    revision: String(state.revision),
+    from: f.from,
+    to: f.to,
+  }).toString();
+  const [result, show] = useState<{
+    key: string;
+    gross?: string;
+    net?: string;
+    warnings: string[];
+  }>();
+  const profit = result?.key === query ? result : undefined;
+  useEffect(() => {
+    if (view !== "Finance") return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const res = await fetch("/api/farm?" + query, {
+          cache: "no-store",
+          signal: controller.signal,
+        });
+        if (!res.ok) throw Error();
+        const data = await res.json();
+        if (data.actor !== state.user.id) throw Error();
+        if (!controller.signal.aborted) show({ ...data, key: query });
+      } catch {
+        if (!controller.signal.aborted)
+          show({
+            key: query,
+            warnings: [
+              "Posted profit unavailable. Refresh or open Profit & Loss.",
+            ],
+          });
+      }
+    }, 200);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [view, query, state.user.id]);
+  a.expenses = a.expenses.filter((r) => !r.purchase);
+  const m = metrics(a),
     { sales: s, expenses: e, harvest: h } = a;
   const cash = (yes: boolean) => {
     const a = register(d).filter((x) =>
@@ -89,16 +138,41 @@ export default function Dashboard() {
   const fin = [
     ["Total Sales", money(m.revenue), "sales"],
     ["Total Expenses", money(m.expenses), "expenses"],
-    ["Payments Received", money(m.receipts), "payments"],
-    ["Pending Customers", money(sum(d.sales, "pending", true)), "customer"],
-    ["Pending Suppliers", money(sum(d.expenses, "pending", true)), "supplier"],
+    ["Payments Received", money(sum(receipts, "amount")), "receipts"],
+    ["Payments Made", money(sum(payouts, "amount")), "payouts"],
+    ["Net Purchases", money(sum(purchases, "amount")), "purchases"],
+    [
+      "Gross Profit · Posted",
+      profit ? money(profit.gross || "") : "Loading…",
+      "earnings",
+    ],
+    [
+      "Net Profit · Posted",
+      profit ? money(profit.net || "") : "Loading…",
+      "earnings",
+    ],
+    ["Inventory Value", money(sum(pools, "value", true)), "inventory"],
+    [
+      "Pending Customers",
+      money(sum(outstanding(d, "receivables", { to: f.to }), "pending", true)),
+      "outstanding",
+    ],
+    [
+      "Pending Suppliers",
+      money(sum(outstanding(d, "payables", { to: f.to }), "pending", true)),
+      "outstanding",
+    ],
     ["Cash Balance", cash(true), "cash"],
     ["Bank Balance", cash(false), "bank"],
-    ["Gross Profit", NA, "profit"],
-    ["Net Profit", NA, "profit"],
-    ["Profit Margin", NA, "profit"],
+    ["Operating Expenses", money(m.operating), "profit"],
+    ["Operating Surplus", money(m.surplus), "profit"],
+    [
+      "Surplus / Sales",
+      known(m.surplusRate) ? m.surplusRate + "%" : NA,
+      "profit",
+    ],
     ["Average Selling Price / kg", money(m.average), "monthly"],
-    ["Production Cost / kg", NA, "batch"],
+    ["Operating Expenses / kg Produced", money(m.operatingPerKg), "batch"],
   ];
   const ops = [
     ["Total Production", kg(m.production), "harvest"],
@@ -110,8 +184,11 @@ export default function Dashboard() {
     [
       "Active Batches",
       String(
-        d.batches.filter((x) => ["Active", "Harvesting"].includes(x.status))
-          .length,
+        d.batches.filter((x) =>
+          ["Active", "In Progress", "Ready for Harvest", "Harvesting"].includes(
+            x.status,
+          ),
+        ).length,
       ),
       "batches",
     ],
@@ -133,7 +210,11 @@ export default function Dashboard() {
       "Available Stock",
       kg(
         sum(
-          inventory(d).filter((r) => r.batch && r.unit === "kg"),
+          pools.filter(
+            (r) =>
+              r.stockGroup === "Finished Goods" &&
+              r.unit.toLowerCase() === "kg",
+          ),
           "balance",
           true,
         ),
@@ -169,19 +250,35 @@ export default function Dashboard() {
       : view === "Finance"
         ? fin
         : ops;
+  const period = (r: Row) => r.date.slice(0, trend === 2 ? 7 : 10);
+  const buckets = new Map(
+    [s, e, h, a.accounts, a.payments, receipts, payouts].map(
+      (rows) => [rows, Map.groupBy(rows, period)] as const,
+    ),
+  );
   const data = [
     ...new Set(
-      [...s, ...e, ...h].map((x) => x.date.slice(0, trend === 2 ? 7 : 10)),
+      [
+        ...s,
+        ...e,
+        ...h,
+        ...(trend === 7 ? [...receipts, ...payouts] : []),
+        ...a.accounts.filter((r) =>
+          ["Other Income", "Other Expense"].includes(r.movement),
+        ),
+      ].map(period),
     ),
   ]
     .sort()
     .map((day) => {
-      const rows = (a: Row[]) => a.filter((r) => r.date.startsWith(day));
+      const rows = (entries: Row[]) => buckets.get(entries)?.get(day) || [];
       const b = metrics({
         ...a,
         sales: rows(s),
         expenses: rows(e),
         harvest: rows(h),
+        accounts: rows(a.accounts),
+        payments: rows(a.payments),
       });
       return {
         day: fmt(day),
@@ -192,6 +289,8 @@ export default function Dashboard() {
         Sold: +b.qty,
         Waste: +b.waste,
         Rate: +b.average,
+        Receipts: +sum(rows(receipts), "amount"),
+        Payments: +sum(rows(payouts), "amount"),
       };
     });
   const axes = [
@@ -202,10 +301,11 @@ export default function Dashboard() {
     ["Production", "Sold"],
     ["Waste"],
     ["Rate"],
+    ["Receipts", "Payments"],
   ][trend];
   const slices = group(
-    [e, s, h, h, s, s][segment],
-    ["category", "batch", "room", "stage", "party", "state"][segment],
+    [e, s, h, h, s, s, s][segment],
+    ["category", "batch", "room", "stage", "party", "state", "item"][segment],
   )
     .map(([name, a]) => ({
       name,
@@ -265,7 +365,11 @@ export default function Dashboard() {
       .sort((a, b) => +sum(b[1], "amount") - +sum(a[1], "amount"))
       .map(([x, a]) => [x, kg(sum(a, "qty")), money(sum(a, "amount"))]),
     d.batches
-      .filter((r) => ["Active", "Harvesting"].includes(r.status))
+      .filter((r) =>
+        ["Active", "In Progress", "Ready for Harvest", "Harvesting"].includes(
+          r.status,
+        ),
+      )
       .map((r) => [r.name, r.room, r.stage, r.status]),
     group(h, "room").map(([x, a]) => [x, kg(sum(a, "net", true))]),
     state.history.map((r: any) => [r.title, r.author]),
@@ -289,6 +393,12 @@ export default function Dashboard() {
           {fmt(f.from)} – {fmt(f.to)} · INR
         </small>
       </div>
+      {view === "Finance" &&
+        profit?.warnings.map((note) => (
+          <p className="hint" key={note}>
+            {note}
+          </p>
+        ))}
       <div className="cards">
         {cards.map(([title, v, key], i) => {
           const Icon = [IndianRupee, Wallet, Sprout, Scale][i % 4];
@@ -340,11 +450,13 @@ export default function Dashboard() {
             <div
               onClick={() =>
                 go(
-                  [4, 5].includes(trend)
-                    ? "harvest"
-                    : trend === 3
-                      ? "profit"
-                      : "monthly",
+                  trend === 7
+                    ? "cashFlow"
+                    : [4, 5].includes(trend)
+                      ? "harvest"
+                      : trend === 3
+                        ? "profit"
+                        : "monthly",
                 )
               }
             >
@@ -406,6 +518,7 @@ export default function Dashboard() {
                     "stage",
                     "customer",
                     "payments",
+                    "monthly",
                   ][segment],
                 )
               }

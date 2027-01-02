@@ -3,14 +3,19 @@ import { Row, Data } from "../lib/farm";
 export const Context = createContext<any>(null);
 export function useFarm() {
   return useContext(Context) as {
+    sheetDirty: { current: boolean };
     state: any;
     d: Data;
     raw: Data;
     c: Row;
     f: Row;
     setF: (f: Row) => void;
-    go: (k: string) => void;
-    run: (b: any, quiet?: boolean) => Promise<any>;
+    go: (k: string, date?: string) => void;
+    run: (
+      b: any,
+      quiet?: boolean,
+      onFailure?: (reason: string) => void,
+    ) => Promise<any>;
     download: (k: string, x?: any) => void;
     preview: (k: string, x?: any) => void;
     notify: (s: string) => void;

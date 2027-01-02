@@ -1,5 +1,17 @@
 import { validSupabaseTarget } from "./supabase";
+import { farmNeonTarget } from "./neon";
+export function netlifyHost(env: NodeJS.ProcessEnv = process.env) {
+  return (
+    !!env.NETLIFY ||
+    !!env.NETLIFY_DEV ||
+    !!env.NETLIFY_PREVIEW_SERVER ||
+    ["netlify-production", "blocked"].includes(
+      process.env.FARM_BUILD_TARGET ?? "",
+    )
+  );
+}
 export type Actor = {
+  profile?: import("./profiles").Profile;
   id: string;
   name: string;
   role: "Administrator" | "Accountant" | "Viewer";
@@ -14,7 +26,11 @@ export class Denied extends Error {
   }
 }
 export function origin(env: NodeJS.ProcessEnv = process.env) {
-  const hosted = !!env.VERCEL || !!env.VERCEL_ENV || env.FARM_LOCAL !== "1";
+  const hosted =
+    netlifyHost(env) ||
+    !!env.VERCEL ||
+    !!env.VERCEL_ENV ||
+    env.FARM_LOCAL !== "1";
   const value = env.AUTH_URL || (!hosted ? "http://127.0.0.1:3000" : "");
   try {
     const url = new URL(value);
@@ -33,7 +49,6 @@ export function origin(env: NodeJS.ProcessEnv = process.env) {
   }
 }
 export function configured(env: NodeJS.ProcessEnv = process.env) {
-  if (env.FARM_FRONTEND_ONLY === "1") return false;
   if (
     !origin(env) ||
     !env.AUTH_SECRET ||
@@ -44,10 +59,33 @@ export function configured(env: NodeJS.ProcessEnv = process.env) {
   try {
     const db = new URL(env.DATABASE_URL);
     if (!validSupabaseTarget(db)) return false;
+    if (netlifyHost(env)) {
+      return (
+        process.env.FARM_BUILD_TARGET === "netlify-production" &&
+        env.NODE_ENV === "production" &&
+        (!env.CONTEXT || env.CONTEXT === "production") &&
+        !env.VERCEL &&
+        !env.VERCEL_ENV &&
+        !env.NETLIFY_DEV &&
+        !env.NETLIFY_PREVIEW_SERVER &&
+        !env.FARM_LOCAL &&
+        !env.FARM_LOCAL_SHELL &&
+        !env.FARM_ALLOW_ISOLATED_PREVIEW &&
+        farmNeonTarget(db)
+      );
+    }
+    if (/\.neon\.tech\.?$/i.test(db.hostname) && !farmNeonTarget(db))
+      return false;
     // Owner credentials belong only in the offline database tools.
     if (/\.(supabase\.co|supabase\.com)\.?$/i.test(db.hostname)) {
-      const role = decodeURIComponent(db.username).split(".")[0];
-      if (!role || !db.password || /^(postgres|supabase_admin)$/i.test(role))
+      const user = decodeURIComponent(db.username);
+      const pooled = db.hostname
+        .replace(/\.$/, "")
+        .endsWith(".pooler.supabase.com");
+      if (
+        !db.password ||
+        (pooled ? !/^farm_app\.[a-z0-9]+$/.test(user) : user !== "farm_app")
+      )
         return false;
     }
     if (!["postgresql:", "postgres:"].includes(db.protocol) || !db.hostname)
@@ -98,6 +136,12 @@ export function authorize(u: Actor | null, action: string) {
   if (!u) throw new Denied(401, "Sign in");
   const reader = ["overview", "pdf", "excel"];
   const staff = [
+    "csv",
+    "ledger",
+    "bankMatch",
+    "journal",
+    "purchase",
+    "settle",
     "draft",
     "attachment",
     "book",
@@ -108,6 +152,20 @@ export function authorize(u: Actor | null, action: string) {
     "finalize",
   ];
   const restricted = [
+    "activity",
+    "workforce",
+    "employee",
+    "attendance",
+    "payDraft",
+    "approvePay",
+    "payBalance",
+    "manage",
+    "health",
+    "countStock",
+    "chart",
+    "period",
+    "reverse",
+    "reconcile",
     "audit",
     "backup",
     "restore",
