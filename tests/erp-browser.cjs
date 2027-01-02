@@ -1088,6 +1088,18 @@ module.exports = async function testGrid(origin, name, password, profile) {
       await input("Report date", date);
       await postedCount(0);
       await input("Category 3", "Synthetic category");
+      if (date === "2026-11-13") {
+        const material = page.getByLabel("Subcategory 3", { exact: true });
+        assert.equal(await material.count(), 0);
+        await input("Category 3", "Raw Material");
+        assert.equal(await material.locator("option").count(), 26);
+        await material.selectOption("Urea");
+        await input("Category 3", "Packaging");
+        assert.equal(await material.count(), 0);
+        await input("Category 3", "Raw Materials");
+        assert.equal(await material.inputValue(), "");
+        await material.selectOption("Wheat Straw (Bhusha)");
+      }
       await input("Purpose 3", "November entry");
       if (date === "2026-11-12")
         await input("Name / Firm Name 3", "One-off test firm");
@@ -1104,6 +1116,11 @@ module.exports = async function testGrid(origin, name, password, profile) {
       await postedCount(1);
       await verifyDailyFiles("Expenses", date, Number(value));
       await click("Show details");
+      if (date === "2026-11-13")
+        assert.equal(
+          await page.getByLabel("Subcategory 3", { exact: true }).inputValue(),
+          "Wheat Straw (Bhusha)",
+        );
       assert.equal(
         await page.getByLabel("Classification 3", { exact: true }).inputValue(),
         date === "2026-11-12" ? "Other Expense" : "Operating",
@@ -1164,6 +1181,16 @@ module.exports = async function testGrid(origin, name, password, profile) {
     await monthlyCheck("monthly", 500, 1);
     await click("Monthly Expenses");
     await click("13-11-2026");
+    await page
+      .getByLabel("Subcategory 3", { exact: true })
+      .waitFor({ timeout: 10000 });
+    assert.equal(
+      await page.getByLabel("Subcategory 3", { exact: true }).inputValue(),
+      "Wheat Straw (Bhusha)",
+    );
+    console.log(
+      "Raw material dropdown, category change, saved details and reload verified.",
+    );
     await removeFirst();
     await click("View monthly expenses");
     await monthlyCheck("monthlyExpenses", 19.25, 1);

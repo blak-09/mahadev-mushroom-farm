@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import Excel from "exceljs";
 import { defaults, clean, range } from "../lib/farm";
-import { checkActive, available, checkMasters, rateFor } from "../lib/masters";
+import { checkActive, available, checkMasters, rateFor, isRawMaterial } from "../lib/masters";
 import { packTotal } from "../lib/summary";
 import {
   monthlySheet,
@@ -15,6 +15,22 @@ import {
 import { readSheet } from "../lib/read-sheet";
 import { saveDetails, withDetails } from "../lib/details";
 import JSZip from "jszip";
+test("raw material choices are scoped, editable and preserve historical values", () => {
+  assert.ok(isRawMaterial("Raw Material"));
+  assert.ok(isRawMaterial(" RAW  MATERIALS "));
+  assert.ok(!isRawMaterial("Packaging"));
+  const items = available(defaults, "rawMaterial");
+  assert.equal(items.length, 25);
+  assert.equal(items[0], "Wheat Straw (Bhusha)");
+  assert.deepEqual(items.slice(-4), ["PP plastic", "Thermacol Packing Box", "Packing Tape", "Blade"]);
+  assert.equal(available(defaults,"subcategory").includes("Urea"),false);
+  const c = {...defaults,rawMaterial:"Gypsum", inactive_rawMaterial:"Urea"};
+  checkMasters(c);
+  const row = {category:"Raw Materials",subcategory:"Urea"};
+  assert.throws(()=>checkActive(c,row),/Inactive/);
+  checkActive(c,row,row);
+  checkActive(c,{...row,category:"Other Expenses"});
+});
 test("daily sheet import detects the nine-column header and excludes signature lines",()=>{
   const daily=[["Daily Expenses"],expenseHeaders];
   assert.equal(expenseHeaderIndex(daily),1);

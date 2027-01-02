@@ -29,7 +29,13 @@ import {
 } from "./journal-store";
 import { purchase, settlement } from "./transactions";
 import { returnRow, invoiceTable, reviewExpense } from "./workflows";
-import { linked, norm, checkMasters, checkActive } from "./masters";
+import {
+  linked,
+  norm,
+  checkMasters,
+  checkActive,
+  isRawMaterial,
+} from "./masters";
 import {
   detailRegisters,
   withDetails,
@@ -92,7 +98,10 @@ function transactionKey(k: string, row: Row) {
           "item",
         ]
       : ["date", "vendor", "bill", "category", "description", "qty", "rate"];
-  return JSON.stringify(columns.map((column) => row[column]));
+  const parts = columns.map((column) => row[column]);
+  if (k === "expenses" && isRawMaterial(row.category))
+    parts.push(norm(row.subcategory || ""));
+  return JSON.stringify(parts);
 }
 
 function json(v: any, status = 200) {

@@ -16,6 +16,7 @@ export const masters: Row = {
   productCategory: "Product categories",
   category: "Expense categories",
   subcategory: "Expense subcategories",
+  rawMaterial: "Raw material subcategories",
   packing: "Packing types",
   stage: "Harvest flush",
   method: "Payment modes",
@@ -29,6 +30,8 @@ export const masters: Row = {
   description: "Purposes",
 };
 export const norm = (s: string) => s.trim().replace(/\s+/g, " ").toLowerCase();
+export const isRawMaterial = (category = "") =>
+  /^raw materials?$/.test(norm(category));
 export const values = (s = "") =>
   s
     .split(",")
@@ -108,7 +111,12 @@ export function checkActive(c: Row, r: Row, old?: Row) {
       check(!isRetired(c, key, r[key]), "Inactive " + key);
   for (const k of [...Object.keys(masters), "destination"]) {
     if (!r[k] || old?.[k] === r[k]) continue;
-    const key = k === "destination" ? "method" : k;
+    const key =
+      k === "destination"
+        ? "method"
+        : k === "subcategory" && isRawMaterial(r.category)
+          ? "rawMaterial"
+          : k;
     check(
       !values(c["inactive_" + key]).some((v) => norm(v) === norm(r[k])),
       "Inactive " + masters[key],

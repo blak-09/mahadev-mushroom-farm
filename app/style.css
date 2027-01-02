@@ -740,6 +740,13 @@ th {
 .gridTable select {
   width: 155px;
 }
+.gridTable.expenses select.material-choice {
+  display: block;
+  width: 215px;
+  color: #174826;
+  background-color: #f0f8ed;
+  border-top: 1px solid #c6dfc3;
+}
 .gridTable input:disabled,
 .gridTable select:disabled {
   opacity: 1;

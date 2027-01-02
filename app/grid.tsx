@@ -1,5 +1,5 @@
 import { InlineMasters } from "./inline-masters";
-import { isRetired, norm } from "../lib/masters";
+import { isRetired, isRawMaterial, norm } from "../lib/masters";
 import { SaleActions, ExpenseReview } from "./row-actions";
 import { posted, dueExpenses } from "../lib/workflows";
 import { useEffect, useState, useRef } from "react";
@@ -718,6 +718,12 @@ export function Grid() {
       return;
     while (!a[i]) a.push(blank());
     const r = { ...a[i], [x]: v };
+    if (
+      k === "expenses" &&
+      x === "category" &&
+      isRawMaterial(a[i].category) !== isRawMaterial(v)
+    )
+      r.subcategory = "";
     if (x === "party")
       r.address = raw.customers.find((y) => y.name === v)?.address || "";
     if (x === "batch") {
@@ -784,9 +790,14 @@ export function Grid() {
     invoice: invoices.map((x) => x.id),
   };
   for (const key of [...Object.keys(masters), "destination"]) {
+    if (key === "rawMaterial") {
+      if (k === "expenses") choicesFor.rawMaterial = available(c, key);
+      continue;
+    }
     const recent = raw[k]
       .slice()
       .reverse()
+      .filter((r) => key !== "subcategory" || !isRawMaterial(r.category))
       .map((r) => r[key])
       .filter(Boolean);
     choicesFor[key] = available(
@@ -1371,6 +1382,7 @@ export function Grid() {
                           "party",
                           "vendor",
                           "category",
+                          "subcategory",
                           "address",
                           "packing",
                           "unit",
@@ -2026,6 +2038,7 @@ export function Grid() {
           <tbody>
             {visible.slice(start, start + size).map((i) => {
               const r = calc[i];
+              const material = k === "expenses" && isRawMaterial(r.category);
               return (
                 <tr
                   key={r.id}
@@ -2099,6 +2112,44 @@ export function Grid() {
                               </label>
                             )}
                           </div>
+                        ) : material &&
+                          ((compact && x === "category") ||
+                            x === "subcategory") ? (
+                          <>
+                            {compact && (
+                              <input
+                                {...props}
+                                type="text"
+                                list="optionscategory"
+                              />
+                            )}
+                            <select
+                              className="material-choice"
+                              aria-label={"Subcategory " + (i + 3)}
+                              data-pos={compact ? undefined : props["data-pos"]}
+                              value={r.subcategory || ""}
+                              disabled={props.disabled}
+                              onFocus={props.onFocus}
+                              onChange={(e) =>
+                                change(i, "subcategory", e.target.value)
+                              }
+                            >
+                              <option value="">Select material</option>
+                              {r.subcategory &&
+                                !choicesFor.rawMaterial.includes(
+                                  r.subcategory,
+                                ) && (
+                                  <option value={r.subcategory}>
+                                    {r.subcategory}
+                                  </option>
+                                )}
+                              {choicesFor.rawMaterial.map((name) => (
+                                <option key={name} value={name}>
+                                  {name}
+                                </option>
+                              ))}
+                            </select>
+                          </>
                         ) : choicesFor[x] &&
                           [
                             "status",

@@ -726,6 +726,28 @@ test("repeated register IDs reject the full batch before any write", async () =>
   }
   assert.deepEqual(writes, []);
 });
+test("equal raw material amounts allow different materials but reject duplicate selections", async () => {
+  const { send, writes } = fixture(staff);
+  const first = {
+    id: "00000000-0000-4000-8000-000000000001",
+    date: "2026-01-02",
+    category: "Raw Materials",
+    subcategory: "Urea",
+    treatment: "Operating",
+    qty: "1",
+    rate: "10",
+  };
+  const save = (subcategory: string) =>
+    send("", {
+      action: "save",
+      k: "expenses",
+      revision: 0,
+      rows: [first, { ...first, id: "00000000-0000-4000-8000-000000000002", subcategory }],
+    });
+  assert.match(await (await save("urea")).text(), /Duplicate transaction/);
+  assert.deepEqual(writes, []);
+  assert.equal((await save("Gypsum")).status, 200);
+});
 test("expense batch distinguishes an edit from a duplicate and respects finalized dates", async () => {
   const { send, writes, fake } = fixture(staff);
   fake.supplier.findMany = async () => [{ id: "s", name: "Fixture" }];
