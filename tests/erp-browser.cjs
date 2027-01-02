@@ -832,9 +832,35 @@ module.exports = async function testGrid(origin, name, password, profile) {
     };
     step = "stock rejection before first sale";
     await sale(0, "11");
+    await cell(0, 0).fill("Unlisted batch");
+    await click("Save");
+    await page.getByText(/Batch not found for/).waitFor({ timeout: 10000 });
+    const draftBook = new (require("exceljs").Workbook)();
+    await draftBook.xlsx.load(await take("Draft Excel"));
+    assert.match(
+      draftBook.worksheets[0].getCell("A1").text,
+      /DRAFT - NOT POSTED/,
+    );
+    assert.equal(
+      draftBook.worksheets[0].getCell("A3").text.trim(),
+      "Unlisted batch",
+    );
+    assert.equal((await take("Draft PDF")).subarray(0, 5).toString(), "%PDF-");
+    await page.reload();
+    await click("Daily Sales");
+    await page.getByLabel("Saved dates").selectOption("2026-11-10");
+    await page
+      .getByText(/Draft resumed. Press Save to check/)
+      .waitFor({ timeout: 10000 });
+    assert.equal(await cell(0, 0).inputValue(), "Unlisted batch");
+    await page.getByText(/0 posted ·/).waitFor();
+    await cell(0, 0).fill("testnov   synthetic room");
+    console.log(
+      "Missing batch saved privately, draft PDF and Excel, reload and zero posted sales verified.",
+    );
     await click("Save");
     await page
-      .getByRole("alert")
+      .locator('.sheet [role="status"]')
       .filter({ hasText: "registered customer" })
       .waitFor({ timeout: 6000 });
     step = "register buyer and preserve edits";
@@ -846,7 +872,7 @@ module.exports = async function testGrid(origin, name, password, profile) {
     step = "stock rejection";
     await click("Save");
     await page
-      .locator(".save-issue")
+      .locator('.sheet [role="status"]')
       .first()
       .filter({ hasText: "Insufficient verified stock" })
       .waitFor({ timeout: 10000 });

@@ -378,6 +378,39 @@ test("disabled, changed, missing and unrecognized principals rejected", () => {
   assert.equal(activeActor("other", v, r), null);
   assert.equal(activeActor(staff.id, undefined, r), null);
 });
+test("sales draft exports stay private, date-bound and outside published history", async () => {
+  const date = "2027-01-02";
+  const request = {
+    action: "pdf",
+    k: "sales",
+    filter: { from: date, to: date },
+    salesDraft: true,
+    key: "draft:someone-else:sales:" + date,
+  };
+  assert.equal((await fixture(null).send("", request)).status, 401);
+  assert.equal((await fixture(viewer).send("", request)).status, 403);
+  const { send, writes, fake } = fixture(staff);
+  const row = {
+    id: "00000000-0000-4000-8000-000000000001",
+    date,
+    batch: "Unlisted",
+    party: "Test buyer",
+    item: "Test crop",
+    stage: "First",
+    qty: "2",
+    rate: "12",
+  };
+  fake.settings.findUnique = async ({ where }: any) =>
+    where.id === "draft:" + staff.id + ":sales:" + date
+      ? { value: { rows: [row] } }
+      : null;
+  const response = await send("", request);
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-disposition") || "", /DRAFT_/);
+  row.date = "2027-01-03";
+  assert.equal((await send("", request)).status, 400);
+  assert.deepEqual(writes, ["pdf"]);
+});
 test("viewer sees finalized metadata only and can download a finalized spreadsheet", async () => {
   const { send, writes } = fixture(viewer);
   const index = await send();

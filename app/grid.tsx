@@ -514,6 +514,7 @@ export function Grid() {
   const requestedCell = useRef<{ row: number; field: string } | null>(null);
   const edited = useRef(false);
   const [problem, explain] = useState("");
+  const [held, hold] = useState("");
   const savedDates = new Set(
     raw[k].filter((r) => !r.purchase).map((r) => r.date),
   );
@@ -550,6 +551,7 @@ export function Grid() {
     focus([0, 0]);
     explain("");
     edited.current = false;
+    hold("");
     showDraft([]);
     let alive = true;
     if (!locked)
@@ -562,12 +564,25 @@ export function Grid() {
             Array.isArray(a?.rows) &&
             a.rows.length
           ) {
-            if (a.revision !== state.revision) {
+            if (
+              a.revision !== state.revision &&
+              !(
+                k === "sales" &&
+                a.newSalesOnly &&
+                a.partial &&
+                a.rows.every(
+                  (r: Row) =>
+                    r.date === day && !raw.sales.some((s) => s.id === r.id),
+                )
+              )
+            ) {
               showDraft(a.rows);
               return;
             }
             if (isDay || confirm("Restore your saved draft?")) {
               status("Draft resumed · Press Save to post");
+              if (k === "sales")
+                hold("Draft resumed. Press Save to check batch and stock.");
 
               if (a.partial) {
                 const changes = new Map<string, Row>(
@@ -605,7 +620,7 @@ export function Grid() {
     };
   }, [dirty, busy, sheetDirty]);
   useEffect(() => {
-    if (!dirty || busy) return;
+    if (!dirty || busy || held) return;
     let activeRequest = true;
     const warn = (e: BeforeUnloadEvent) => {
       e.preventDefault();
@@ -618,7 +633,14 @@ export function Grid() {
         (r) => changed(r) && (baseline.has(r.id) || filled(r)),
       );
       const ok = await run(
-        { action: "draft", key: draftKey, rows: pending, partial: true },
+        {
+          action: "draft",
+          key: draftKey,
+          rows: pending,
+          partial: true,
+          newSalesOnly:
+            k === "sales" && pending.every((r) => !baseline.has(r.id)),
+        },
         true,
       );
       if (
@@ -642,11 +664,12 @@ export function Grid() {
       clearTimeout(id);
       window.removeEventListener("beforeunload", warn);
     };
-  }, [rows, dirty, busy, state.revision, previousDraft]);
+  }, [rows, dirty, busy, state.revision, previousDraft, held]);
   function update(a: Row[]) {
     if (busy) return;
     explain("");
     edited.current = true;
+    hold("");
     if (a.length !== rows.length) sort(null);
     undo.current.push(rows);
     if (undo.current.length > 80) undo.current.shift();
@@ -659,6 +682,7 @@ export function Grid() {
     const from = revert ? undo : redo,
       to = revert ? redo : undo;
     if (!busy && from.current.length) {
+      hold("");
       sort(null);
       to.current.push(rows);
       set(from.current.pop()!);
@@ -695,9 +719,18 @@ export function Grid() {
     if (x === "party")
       r.address = raw.customers.find((y) => y.name === v)?.address || "";
     if (x === "batch") {
-      const b = raw.batches.find(
+      const exact = raw.batches.find(
         (y) => y.name === v || y.name + " " + y.room === v,
       );
+      const matches =
+        !exact && k === "sales"
+          ? raw.batches.filter(
+              (y) =>
+                norm(y.name) === norm(v) ||
+                norm(y.name + " " + y.room) === norm(v),
+            )
+          : [];
+      const b = exact || (matches.length === 1 ? matches[0] : undefined);
       if (b) {
         r.batch = b.name;
         if (k !== "stock" && cols.includes("item")) r.item = b.item;
@@ -874,12 +907,42 @@ export function Grid() {
     );
     if (result) {
       explain("");
+      if (held) hold("Buyer registered. Press Save to check batch and stock.");
       status("Customer registered · Press Save to post the sale");
     }
     loading(false);
   }
+  async function keepSalesDraft(reason: string) {
+    if (previousDraft.length) {
+      loading(false);
+      explain("Review the older draft before saving a replacement.");
+      return false;
+    }
+    loading(true);
+    const pending = rows.filter(
+      (r) => changed(r) && (baseline.has(r.id) || filled(r)),
+    );
+    const ok = await run(
+      {
+        action: "draft",
+        key: draftKey,
+        rows: pending,
+        partial: true,
+        newSalesOnly: pending.every((r) => !baseline.has(r.id)),
+      },
+      true,
+      explain,
+    );
+    loading(false);
+    if (ok) {
+      hold(reason);
+      status("Private draft saved");
+    }
+    return false;
+  }
   async function save() {
     if (busy) return false;
+    hold("");
     explain("");
     function fail(reason: string) {
       explain(reason);
@@ -904,20 +967,22 @@ export function Grid() {
               " · Required: " +
               missing.map((x) => label[x]).join(", "),
           );
-        if (missingBuyer === r)
-          return fail(
-            "Row " +
-              (i + 3) +
-              " · Party Name must match a registered customer. Choose a customer or register this buyer first.",
-          );
         const batch = raw.batches.find((b) => b.name === r.batch.trim());
         if (!batch || batch.date > day)
-          return fail(
+          return keepSalesDraft(
             "Row " +
               (i + 3) +
-              " · Choose an existing batch active on " +
-              fmt(day) +
-              ". Check Batch Management for its start date.",
+              " · " +
+              (batch
+                ? "Batch starts on " + fmt(batch.date) + "."
+                : "Batch not found for " + fmt(day) + ".") +
+              " Select the correct batch or add it in Batch Management, then save again.",
+          );
+        if (missingBuyer === r)
+          return keepSalesDraft(
+            "Row " +
+              (i + 3) +
+              " · Choose a registered customer or register this buyer before posting.",
           );
         if ((r.status === "Paid" || +r.initial > 0) && !r.method) {
           toggle(true);
@@ -972,6 +1037,7 @@ export function Grid() {
       return true;
     }
     loading(true);
+    let stockIssue = "";
     const a = await run(
       {
         action: "save",
@@ -980,8 +1046,13 @@ export function Grid() {
         draftKey: previousDraft.length ? undefined : draftKey,
       },
       false,
-      explain,
+      (reason) => {
+        if (k === "sales" && reason.startsWith("Insufficient verified stock"))
+          stockIssue = reason;
+        else explain(reason);
+      },
     );
+    if (stockIssue) return keepSalesDraft(stockIssue);
     if (a) {
       if (invoice) sort(null);
       mark(false);
@@ -1141,6 +1212,26 @@ export function Grid() {
               buyer.
             </small>
           )}
+        </div>
+      )}
+      {held && dirty && k === "sales" && (
+        <div className="actions" role="status">
+          <strong>Private draft · Not posted</strong>
+          <span>{held}</span>
+          <button
+            disabled={busy}
+            onClick={() => download(k, { filter, salesDraft: true })}
+          >
+            Draft Excel
+          </button>
+          <button
+            disabled={busy}
+            onClick={() =>
+              download(k, { filter, salesDraft: true, directPDF: true })
+            }
+          >
+            Draft PDF
+          </button>
         </div>
       )}
       {problem && (
@@ -1347,6 +1438,7 @@ export function Grid() {
                         notify("Retry sync to see the latest records."),
                       );
                     mark(false);
+                    hold("");
                     explain("");
                     status(
                       stale

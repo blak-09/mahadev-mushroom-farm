@@ -659,6 +659,42 @@ export function farmHandlers(
         throw new Denied(400, "Unknown report");
       const f = b.filter || {},
         d = saved ? null : enrich(await read(db), b.invoice ? undefined : f.to);
+      if (b.salesDraft) {
+        authorize(u, "draft");
+        check(
+          k === "sales" &&
+            !id &&
+            !b.invoice &&
+            !b.book &&
+            !b.collection &&
+            !b.expenseMonth &&
+            action !== "csv" &&
+            typeof f.from === "string" &&
+            /^\d{4}-\d\d-\d\d$/.test(f.from) &&
+            f.from === f.to,
+          "Choose a single sales draft date",
+        );
+        const stored = await db.settings.findUnique({
+          where: { id: "draft:" + u.id + ":sales:" + f.from },
+        });
+        const draft = z
+          .object({
+            rows: z.array(z.record(z.string(), z.string())).min(1).max(4000),
+          })
+          .safeParse(stored?.value);
+        check(draft.success, "No saved draft for this date");
+        const daily = new Map(
+          d!.sales.filter((r) => r.date === f.from).map((r) => [r.id, r]),
+        );
+        for (const input of draft.data!.rows) {
+          const row = clean("sales", input);
+          check(row.date === f.from, "Draft contains another date");
+          const batch = d!.batches.find((b) => b.name === row.batch);
+          row.room = batch?.room || "";
+          daily.set(row.id, row);
+        }
+        d!.sales = [...daily.values()];
+      }
       if (b.invoice)
         check(
           !id && k === "sales" && action === "pdf" && !b.book,
@@ -688,7 +724,9 @@ export function farmHandlers(
           signature: b.signature || c.signature,
           summary: b.summary,
         };
+      if (b.salesDraft) tab.title = "DRAFT - NOT POSTED | " + tab.title;
       const base =
+        (b.salesDraft ? "DRAFT_" : "") +
         "MAHADEV_MUSHROOM_FARM_" +
         (tab ? names[tab.key] + "_" + fmt(tab.from) : "Workbook");
       if (action === "csv") {
@@ -705,7 +743,7 @@ export function farmHandlers(
         check(tab?.cols.length, "Select a report");
         const out = await pdf(tab, style);
         await audit(tab.title);
-        if (!saved && u.role !== "Viewer")
+        if (!saved && !b.salesDraft && u.role !== "Viewer")
           await db.report.create({
             data: {
               content: { table: tab, style },
@@ -789,6 +827,10 @@ export function farmHandlers(
                 .parse(b.rows),
               revision: b.revision,
               partial: b.partial === true,
+              ...(b.newSalesOnly === true &&
+              b.key.startsWith("draft:" + u.id + ":sales:")
+                ? { newSalesOnly: true }
+                : {}),
             };
             if (!value.rows.length)
               await t.settings.deleteMany({ where: { id: b.key } });
