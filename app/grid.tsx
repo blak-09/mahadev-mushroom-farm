@@ -514,6 +514,7 @@ export function Grid() {
   const requestedCell = useRef<{ row: number; field: string } | null>(null);
   const edited = useRef(false);
   const [problem, explain] = useState("");
+  const [changeReason, setChangeReason] = useState("");
   const [held, hold] = useState("");
   const savedDates = new Set(
     raw[k].filter((r) => !r.purchase).map((r) => r.date),
@@ -551,6 +552,7 @@ export function Grid() {
     focus([0, 0]);
     explain("");
     edited.current = false;
+    setChangeReason("");
     hold("");
     showDraft([]);
     let alive = true;
@@ -1043,6 +1045,7 @@ export function Grid() {
         action: "save",
         k,
         rows: edits,
+        changeReason: changeReason.trim(),
         draftKey: previousDraft.length ? undefined : draftKey,
       },
       false,
@@ -1055,6 +1058,7 @@ export function Grid() {
     if (stockIssue) return keepSalesDraft(stockIssue);
     if (a) {
       if (invoice) sort(null);
+      setChangeReason("");
       mark(false);
       status(
         edits.some((r) => r.approval === "Pending")
@@ -1139,11 +1143,12 @@ export function Grid() {
     loading(true);
     explain("");
     const result = await run(
-      { action: "delete", k, id: row.id },
+      { action: "delete", k, id: row.id, changeReason: changeReason.trim() },
       false,
       explain,
     );
     if (result) {
+      setChangeReason("");
       sort(null);
       focus([0, 0]);
       undo.current = [];
@@ -1445,6 +1450,7 @@ export function Grid() {
                         ? "Local edits discarded · Saved drafts retained"
                         : "Edits discarded",
                     );
+                    setChangeReason("");
                     sort(null);
                     undo.current = [];
                     redo.current = [];
@@ -1525,6 +1531,17 @@ export function Grid() {
             {extra ? "Hide" : "Show"} payment details
           </button>
         </div>
+      )}
+      {extra && invoice && !locked && list.length > 0 && (
+        <label>
+          Reason for next save or delete (optional)
+          <input
+            maxLength={200}
+            value={changeReason}
+            disabled={busy}
+            onChange={(e) => setChangeReason(e.target.value)}
+          />
+        </label>
       )}
       {k === "harvest" && (
         <p>

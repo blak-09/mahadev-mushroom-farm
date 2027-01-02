@@ -3,7 +3,12 @@ import { profiles } from "../lib/profiles";
 import { findReports, reportGroups } from "../lib/report-center";
 import { Masters } from "./masters";
 import { masters, values, norm } from "../lib/masters";
-import { isExpenseSheet, templateRow } from "../lib/expense-sheet";
+import {
+  isExpenseSheet,
+  expenseHeaderIndex,
+  reportFooter,
+  templateRow,
+} from "../lib/expense-sheet";
 import { choices } from "../lib/farm";
 import { useEffect, useRef, useState, useMemo } from "react";
 import {
@@ -36,6 +41,7 @@ import {
   dateFields,
   fmt,
   known,
+  dec,
   today,
   defaults,
 } from "../lib/farm";
@@ -293,7 +299,8 @@ function Editor({ book, close }: { book: any; close: () => void }) {
   );
 }
 export function Generator() {
-  const { page, d, f, download, preview, c, go } = useFarm();
+  const { page, d, f, download, preview, c, go, admin } = useFarm();
+  const [criteria, refine] = useState<Row>({});
   const [query, search] = useState("");
   const [group, filter] = useState("");
   const [selected, choose] = useState(
@@ -309,7 +316,65 @@ export function Generator() {
   const key = matches.some((m) => m.key === selected)
     ? selected
     : matches[0]?.key;
-  const table = useMemo(() => (key ? report(d, key, f) : null), [d, key, f]);
+  const source = ["sales", "monthly", "annual"].includes(key)
+    ? "sales"
+    : [
+          "expenses",
+          "monthlyExpenses",
+          "annualExpenses",
+          "purchases",
+          "category",
+        ].includes(key)
+      ? "expenses"
+      : "";
+  const options = useMemo(() => {
+    if (!source) return [];
+    const entries = d[source].filter(
+      (r) => source === "sales" || (key === "purchases") === !!r.purchase,
+    );
+    const fields: Row = {
+      paymentMode: "Payment mode at entry",
+      paymentStatus: "Payment status",
+    };
+    if (source === "expenses")
+      Object.assign(fields, {
+        category: "Expense category",
+        department: "Department",
+      });
+    return Object.entries(fields).map(([field, title]) => ({
+      field,
+      title,
+      values: [
+        ...new Set(
+          entries
+            .map((r) =>
+              field === "paymentMode"
+                ? r.method
+                : field === "paymentStatus"
+                  ? r.state || r.status
+                  : r[field],
+            )
+            .filter(Boolean),
+        ),
+      ].sort(),
+    }));
+  }, [source, d, key]);
+  const selection = useMemo(
+    () => ({
+      ...f,
+      ...Object.fromEntries(
+        options.map(({ field, values }) => [
+          field,
+          values.includes(criteria[field]) ? criteria[field] : "",
+        ]),
+      ),
+    }),
+    [options, criteria, f],
+  );
+  const table = useMemo(
+    () => (key ? report(d, key, selection) : null),
+    [d, key, selection],
+  );
   return (
     <div className="panel">
       {page === "generate" && (
@@ -357,6 +422,9 @@ export function Generator() {
             <button onClick={() => go("earnings")}>Profit &amp; Loss</button>
             <button onClick={() => go("balanceSheet")}>Balance Sheet</button>
             <button onClick={() => go("cashFlow")}>Cash Flow</button>
+            {admin && (
+              <button onClick={() => go("payroll")}>Monthly payroll</button>
+            )}
           </div>
         </>
       )}
@@ -405,23 +473,62 @@ export function Generator() {
             ))}
           </div>
           <Filters detail />
+          {!!options.length && (
+            <div className="actions bar">
+              {options.map(({ field, title, values }) => (
+                <select
+                  key={field}
+                  aria-label={title}
+                  value={selection[field]}
+                  onChange={(e) =>
+                    refine({ ...criteria, [field]: e.target.value })
+                  }
+                >
+                  <option value="">All · {title}</option>
+                  {values.map((v) => (
+                    <option key={v}>{v}</option>
+                  ))}
+                </select>
+              ))}
+              {options.some(({ field }) => selection[field]) && (
+                <button onClick={() => refine({})}>
+                  Clear transaction filters
+                </button>
+              )}
+            </div>
+          )}
           <div className="actions bar">
-            <button onClick={() => download(key, { action: "csv" })}>
+            <button
+              onClick={() =>
+                download(key, { action: "csv", filter: selection })
+              }
+            >
               CSV
             </button>
-            <button onClick={() => preview(key, settings)}>
+            <button
+              onClick={() => preview(key, { ...settings, filter: selection })}
+            >
               Print via PDF
             </button>
-            <button onClick={() => download(key)}>
+            <button onClick={() => download(key, { filter: selection })}>
               <Download />
               Excel
             </button>
             <button
-              onClick={() => download(key, { ...settings, directPDF: true })}
+              onClick={() =>
+                download(key, {
+                  ...settings,
+                  filter: selection,
+                  directPDF: true,
+                })
+              }
             >
               <Download /> Download PDF
             </button>
-            <button className="primary" onClick={() => preview(key, settings)}>
+            <button
+              className="primary"
+              onClick={() => preview(key, { ...settings, filter: selection })}
+            >
               <FileText />
               Preview PDF
             </button>
@@ -763,7 +870,13 @@ export function Admin() {
       <h3>
         {page === "templates" ? "Report defaults" : "Company preferences"}
       </h3>
-      <p>INR · Asia/Kolkata · DD-MM-YYYY · kg · April–March</p>
+      <p>
+        INR · Asia/Kolkata · DD-MM-YYYY · kg · Financial year starts in{" "}
+        {new Date(
+          Date.UTC(2000, (state.period?.month || 4) - 1, 1),
+        ).toLocaleString("en-GB", { month: "long", timeZone: "UTC" })}{" "}
+        · Moving weighted average
+      </p>
       {page === "settings" && <Masters c={config} set={set} />}
       {page === "templates" && <LayoutEditor config={config} set={set} />}
       <div className="settings">
@@ -945,6 +1058,8 @@ export function ImportSheet() {
       load(result);
       choose(b.worksheets[0].name);
       if (isExpenseSheet(result[b.worksheets[0].name])) type("expenses");
+      else if (result[b.worksheets[0].name][1]?.includes("Party Name"))
+        type("sales");
       map({});
       warn([...warnings].join(" "));
     } catch (e: any) {
@@ -952,7 +1067,12 @@ export function ImportSheet() {
     }
   }
   const matrix = sheets[sheet] || [],
-    template = isExpenseSheet(matrix),
+    templateStart = expenseHeaderIndex(matrix),
+    template = templateStart >= 0,
+    dailyTemplate = templateStart === 1,
+    brandedSales =
+      matrix[1]?.includes("Party Name") &&
+      matrix[0]?.[0]?.includes("Sales Report"),
     cols = [
       ...(k === "sales" ? ["date"] : []),
       ...fields[k]
@@ -993,10 +1113,23 @@ export function ImportSheet() {
   const errors: string[] = [],
     rows: Row[] = [],
     d: Data = { ...raw, [k]: [...raw[k]] };
+  if (matrix[0]?.[0]?.includes("DRAFT - NOT POSTED"))
+    errors.push("Private draft export. Resume it in Daily Sales to post it.");
+  if (brandedSales && k !== "sales")
+    errors.push("Select Daily Sales for this report.");
+  if (
+    matrix[1]?.includes("Transactions") &&
+    matrix[1]?.includes("Average Rate")
+  )
+    errors.push(
+      "Summary totals cannot be imported as transactions. Use a daily sheet.",
+    );
   matrix.forEach((a, i) => {
+    if ((dailyTemplate || brandedSales) && reportFooter(a)) return;
     if (template) {
-      if (i < 6) return;
-      if (i >= 506) {
+      if (i <= templateStart) return;
+      if (dailyTemplate && a[0] === "Total" && !a[1]) return;
+      if (!dailyTemplate && i >= 506) {
         if (a[1] && /^\d{4}-\d\d-\d\d$/.test(a[1]) && a[6])
           errors.push("Row " + (i + 1) + " · Split templates over 500 entries");
         return;
@@ -1005,7 +1138,11 @@ export function ImportSheet() {
         const r = templateRow(a, sheet, i + 1, classification);
         if (!r) return;
         if (k !== "expenses") throw Error("Select Expenses");
-        if (r.vendor && !raw.suppliers.some((s) => s.name === r.vendor))
+        if (
+          !dailyTemplate &&
+          r.vendor &&
+          !raw.suppliers.some((s) => s.name === r.vendor)
+        )
           throw Error("Match the firm in Suppliers first");
         const row = clean("expenses", r);
         if (
@@ -1033,7 +1170,11 @@ export function ImportSheet() {
       heading = first.match(/(\d{2}-\d{2}-\d{4}|\d{4}-\d{2}-\d{2})/);
     if (k === "sales" && !a.slice(0, 6).some(Boolean) && !a[8] && !a[10])
       return;
-    if (/report|daily sales/i.test(first)) {
+    if (
+      (i === 0 || !brandedSales) &&
+      /report|daily sales/i.test(first) &&
+      heading
+    ) {
       if (heading) current = parseDate(heading[1]);
       return;
     }
@@ -1066,7 +1207,7 @@ export function ImportSheet() {
         if (!raw.customers.some((p) => p.name === x.party))
           throw Error("Match Party Name in Customers");
         const amount = a[index("amount")];
-        if (amount && (!known(amount) || Number(amount) !== Number(x.amount)))
+        if (amount && (!known(amount) || !dec(amount).eq(x.amount)))
           throw Error("Amount does not match quantity × rate");
       }
       if (
@@ -1123,6 +1264,10 @@ export function ImportSheet() {
           value={sheet}
           onChange={(e) => {
             choose(e.target.value);
+            const next = sheets[e.target.value];
+            if (isExpenseSheet(next)) type("expenses");
+            else if (next[1]?.includes("Party Name")) type("sales");
+            classify("");
             map({});
           }}
         >
@@ -1172,9 +1317,11 @@ export function ImportSheet() {
             </small>
           </div>
           <h3>
-            {template
-              ? "Monthly expense template · B7:I506"
-              : "Map columns to post entries"}
+            {dailyTemplate
+              ? "Daily expense sheet · A:I"
+              : template
+                ? "Monthly expense template · B7:I506"
+                : "Map columns to post entries"}
           </h3>
           {template ? (
             <>
@@ -1263,8 +1410,12 @@ export function ImportSheet() {
               <tbody>
                 {(template
                   ? matrix
-                      .slice(5, 506)
-                      .filter((a, i) => i === 0 || a.slice(1, 9).some(Boolean))
+                      .slice(templateStart, dailyTemplate ? undefined : 506)
+                      .filter(
+                        (a, i) =>
+                          i === 0 ||
+                          (!reportFooter(a) && a.slice(1, 9).some(Boolean)),
+                      )
                   : matrix.slice(0, 10)
                 ).map((a, i) => (
                   <tr key={i}>

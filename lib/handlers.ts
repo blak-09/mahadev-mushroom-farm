@@ -7,6 +7,8 @@ import {
 } from "./management-store";
 import { workforce, changeWorkforce } from "./workforce";
 import { savePayDraft } from "./payroll";
+import { approvedPayroll } from "./payroll-report";
+import type { PayDraft } from "./payroll";
 import { payrollPost } from "./payroll-post";
 import { statementNames, statementTable } from "./statement-export";
 import {
@@ -251,6 +253,7 @@ export function farmHandlers(
       "workforce",
       "health",
       "ledger",
+      "profitSummary",
       "page",
       "audit",
       "draft",
@@ -307,6 +310,33 @@ export function farmHandlers(
       } catch {
         return json("Database check unavailable", 503);
       }
+    }
+    if (q.has("profitSummary")) {
+      authorize(u, "ledger");
+      return db.$transaction(
+        async (t) => {
+          if (q.get("revision") !== String(await revision(t)))
+            throw new Denied(409, "Refresh before viewing profit");
+          const table = statementTable(
+            await readBooks(t),
+            await read(t),
+            "earnings",
+            { from: q.get("from"), to: q.get("to") },
+          );
+          const amounts = new Map(
+            table.rows.map(([name, value]) => [name, value] as const),
+          );
+          return json({
+            actor: u.id,
+            gross: amounts.get("Gross profit"),
+            net: amounts.get("Net profit / loss"),
+            warnings: table.rows
+              .filter((row) => row[1] === "")
+              .map((row) => row[0]),
+          });
+        },
+        { isolationLevel: "RepeatableRead", timeout: 45000 },
+      );
     }
     if (q.has("ledger")) {
       authorize(u, "ledger");
@@ -608,13 +638,35 @@ export function farmHandlers(
         });
       };
 
-      if (typeof k === "string" && Object.hasOwn(statementNames, k)) {
-        authorize(u, "ledger");
+      if (
+        k === "payroll" ||
+        (typeof k === "string" && Object.hasOwn(statementNames, k))
+      ) {
+        authorize(u, k === "payroll" ? "workforce" : "ledger");
+        check(
+          !id && !b.book && !b.collection && !b.invoice && !b.salesDraft,
+          "Choose a single report",
+        );
         const key = k as keyof typeof statementNames;
         const table = await db.$transaction(
           async (t) => {
             if (b.revision !== (await revision(t)))
-              throw new Denied(409, "Refresh before exporting statements");
+              throw new Denied(409, "Refresh before exporting reports");
+            if (k === "payroll") {
+              const month = z
+                .string()
+                .regex(/^[1-9]\d{3}-(0[1-9]|1[0-2])$/)
+                .parse(b.month);
+              const entries = await t.settings.findMany({
+                where: { id: { startsWith: "hr:pay:" + month + ":" } },
+              });
+              const result = approvedPayroll(
+                month,
+                entries.map((e) => e.value as unknown as PayDraft),
+              );
+              check(result.rows.length, "No approved payroll for this month");
+              return result;
+            }
             return statementTable(
               await readBooks(t),
               await read(t),
@@ -625,6 +677,11 @@ export function farmHandlers(
           { isolationLevel: "RepeatableRead", timeout: 45000 },
         );
         const base = key + "_" + table.from + "_" + table.to;
+        if (action === "csv") {
+          const csv = csvBytes(table);
+          await audit(table.title);
+          return download(csv, base + ".csv", "text/csv; charset=utf-8");
+        }
         if (action === "pdf") {
           const file = await pdf(table, c);
           await audit(table.title);
@@ -636,7 +693,12 @@ export function farmHandlers(
           );
         }
         const wb = new Excel.Workbook();
-        excelTable(wb, table, c, statementNames[key]);
+        excelTable(
+          wb,
+          table,
+          c,
+          k === "payroll" ? "Approved payroll" : statementNames[key],
+        );
         const file = await wb.xlsx.writeBuffer();
         await audit(table.title);
         return download(
@@ -713,7 +775,7 @@ export function farmHandlers(
           ? sheetLayout(sourceTable)
           : null;
       const tab = b.invoice
-          ? invoiceTable(d!, b.invoice)
+          ? invoiceTable(d!, b.invoice, c.invoicePrefix)
           : sheet?.sheetLayout
             ? sheet
             : saved?.table || (original && present(original, c)),
@@ -990,6 +1052,18 @@ export function farmHandlers(
             const seen = new Set<string>();
             const counts = new Map<string, number>();
             const invoice = k === "sales" || k === "expenses";
+            if (action !== "import" && a.length === 1)
+              target = k + " · " + a[0].id;
+            if (action !== "import" && b.changeReason) {
+              const note = z
+                .string()
+                .trim()
+                .min(1)
+                .max(200)
+                .regex(/^[^\r\n]+$/)
+                .parse(b.changeReason);
+              target += " · " + note;
+            }
             // Validate the final sheet, including swaps between existing rows.
             const replacing = new Set(a.map((row) => row.id));
             if (invoice)
@@ -1080,6 +1154,15 @@ export function farmHandlers(
                   : k === "sales" && input.returnOf
                     ? returnRow(d, input)
                     : clean(k, input);
+              if (
+                r &&
+                !old &&
+                action === "save" &&
+                (k === "customers" || k === "suppliers") &&
+                !r.terms &&
+                c.defaultTerms
+              )
+                r.terms = c.defaultTerms;
               if (r && k === "stock" && r.movement.startsWith("Adjustment"))
                 r.reviewer = u.name;
               if (r && k === "expenses") {

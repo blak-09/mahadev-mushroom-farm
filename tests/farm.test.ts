@@ -49,6 +49,16 @@ function fixture() {
   }
   return d;
 }
+test("report payment mode, derived status, category and department combine for monthly and daily reports",()=>{
+  const data=fixture();
+  const base={date,category:"Packaging",method:"Cash",department:"Packing",status:"Unpaid",amount:"15.50",qty:"1",initial:"0"};
+  data.expenses=[base,{...base,department:"Farm"},{...base,method:"UPI"},{...base,initial:"15.50"},{...base,category:"Fuel"}].map((r,i)=>({...r,id:String(i)}));
+  const filters={...f,paymentStatus:"Unpaid",paymentMode:"Cash",category:"Packaging",department:"Packing"};
+  const d=enrich(data);
+  assert.equal(report(d,"expenses",filters).rows.length,1);
+  assert.equal(report(d,"monthlyExpenses",filters).totals[2],"15.5");
+  assert.equal(report(d,"monthlyExpenses",f).totals[2],"77.5");
+});
 test("operating ratios handle missing denominators and exclude capital expenses", () => {
   const d = fixture();
   d.sales = [];

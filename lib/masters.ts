@@ -42,6 +42,26 @@ export function available(c: Row, key: string, recent: string[] = []) {
   return [...map.values()];
 }
 export function checkMasters(c: Row) {
+  if (c.companyEmail)
+    check(
+      /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(c.companyEmail) &&
+        c.companyEmail.length <= 120,
+      "Check company email",
+    );
+  if (c.invoicePrefix)
+    check(
+      /^[A-Za-z0-9_-]{1,18}$/.test(c.invoicePrefix),
+      "Use up to 18 letters, digits, underscores or hyphens for the invoice prefix",
+    );
+  for (const [field, max] of Object.entries({
+    defaultTerms: 150,
+    reportFooter: 85,
+  }))
+    if (c[field])
+      check(
+        c[field].length <= max && !/[\r\n]/.test(c[field]),
+        "Check length and line breaks in " + field,
+      );
   for (const key of Object.values(linked)) {
     const list = JSON.parse(c["retired_" + key] || "[]");
     check(

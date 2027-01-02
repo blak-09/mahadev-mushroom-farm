@@ -24,7 +24,23 @@ export const expenseHeaders = [
   "Payer Name",
 ];
 export function isExpenseSheet(matrix: string[][]) {
-  return expenseHeaders.every((v, i) => matrix[5]?.[i]?.trim() === v);
+  return expenseHeaderIndex(matrix) !== -1;
+}
+export function expenseHeaderIndex(matrix: string[][]) {
+  return (
+    [1, 5].find((n) =>
+      expenseHeaders.every((v, i) => matrix[n]?.[i]?.trim() === v),
+    ) ?? -1
+  );
+}
+export function reportFooter(a: string[]) {
+  const first = a.find((x) => !!x)?.trim();
+  return (
+    first === "Prepared by" &&
+    a
+      .filter(Boolean)
+      .every((x) => ["Prepared by", "Owner’s signature"].includes(x.trim()))
+  );
 }
 export function templateRow(
   a: string[],

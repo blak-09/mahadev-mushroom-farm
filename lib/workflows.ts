@@ -63,7 +63,7 @@ export function returnRow(d: Data, input: Row): Row {
   row.status = "Returned";
   return row;
 }
-export function invoiceTable(d: Data, id: string): Table {
+export function invoiceTable(d: Data, id: string, prefix = ""): Table {
   const r = d.sales.find((s) => s.id === id);
   check(r, "Sale not found");
   const rows = [
@@ -100,7 +100,10 @@ export function invoiceTable(d: Data, id: string): Table {
     ]);
   return {
     key: "sales",
-    title: (r.returnOf ? "Credit note " : "Sales invoice ") + r.id,
+    title:
+      (r.returnOf ? "Credit note " : "Sales invoice ") +
+      (prefix ? prefix + "-" : "") +
+      r.id,
     from: r.date,
     to: r.date,
     cols: ["Details", "Value"],

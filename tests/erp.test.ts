@@ -9,10 +9,22 @@ import {
   templateRow,
   expenseHeaders,
   isExpenseSheet,
+  expenseHeaderIndex,
+  reportFooter,
 } from "../lib/expense-sheet";
 import { readSheet } from "../lib/read-sheet";
 import { saveDetails, withDetails } from "../lib/details";
 import JSZip from "jszip";
+test("daily sheet import detects the nine-column header and excludes signature lines",()=>{
+  const daily=[["Daily Expenses"],expenseHeaders];
+  assert.equal(expenseHeaderIndex(daily),1);
+  assert.equal(isExpenseSheet(daily),true);
+  assert.equal(expenseHeaderIndex([[],[],[],[],[],expenseHeaders]),5);
+  assert.equal(reportFooter(["Prepared by","","Owner’s signature"]),true);
+  assert.equal(reportFooter(["Prepared by","2026-01-01","Test firm"]),false);
+  assert.throws(()=>checkMasters({...defaults,invoicePrefix:"unsafe/"}));
+  assert.throws(()=>checkMasters({...defaults,companyEmail:"invalid"}));
+});
 test("deactivation blocks new entries, retains old records and recent options are unique", () => {
   const c = {
     ...defaults,

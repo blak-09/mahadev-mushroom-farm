@@ -165,6 +165,27 @@ module.exports = async function testGrid(origin, name, password, profile) {
       .getByText(/Paid ₹365.13 · Pending ₹0/)
       .waitFor({ timeout: 10000 });
     await click("Close worksheet");
+    step = "approved monthly payroll downloads";
+    for (const label of ["Payroll Excel", "Payroll CSV", "Payroll PDF"]) {
+      const [file] = await Promise.all([
+        page.waitForEvent("download", { timeout: 15000 }),
+        click(label),
+      ]);
+      const chunks = [];
+      for await (const chunk of await file.createReadStream())
+        chunks.push(chunk);
+      const bytes = Buffer.concat(chunks);
+      if (label === "Payroll Excel") {
+        const workbook = new (require("exceljs").Workbook)();
+        await workbook.xlsx.load(bytes);
+        const sheet = workbook.worksheets[0];
+        assert.equal(sheet.getCell("K3").value, 365.13);
+        assert.equal(sheet.getCell("L3").value, 0);
+      } else if (label === "Payroll CSV")
+        assert.match(bytes.toString(), /365\.13/);
+      else assert.equal(bytes.subarray(0, 4).toString(), "%PDF");
+    }
+    console.log("Approved payroll totals, PDF, Excel and CSV verified.");
     await click("Attendance");
     await page
       .getByRole("cell", { name: "Payroll approved" })
@@ -372,6 +393,26 @@ module.exports = async function testGrid(origin, name, password, profile) {
       .first()
       .waitFor();
     await input("Period budget (INR)", "100");
+    await click("Dashboard");
+    step = "finance dashboard posted amounts";
+    const profitCheck = page.waitForResponse(
+      (r) => r.url().includes("profitSummary="),
+      { timeout: 18000 },
+    );
+    await page
+      .locator(".tabs")
+      .getByRole("button", { name: "Finance", exact: true })
+      .click();
+    const response = await profitCheck;
+    assert.equal(response.status(), 200);
+    const profit = await response.json();
+    assert.match(profit.net, /^-?\d+\.\d{2}$/);
+    await page
+      .locator(".kpi")
+      .filter({ hasText: "Net Profit · Posted" })
+      .filter({ hasText: "₹" })
+      .waitFor();
+    console.log("Posted finance dashboard by selected month verified.");
     step = "monitoring";
     await click("Administration");
     await click("System Monitoring");
@@ -551,6 +592,10 @@ module.exports = async function testGrid(origin, name, password, profile) {
     await click("Reports Center");
     await page.getByLabel("Report group").selectOption("Spending");
     await page.getByLabel("Search reports").fill("purchase");
+    await page
+      .getByLabel("Payment status", { exact: true })
+      .selectOption({ index: 1 });
+    await click("Clear transaction filters");
     await page
       .locator("table.official.purchases")
       .getByText("BROWSER-1", { exact: true })

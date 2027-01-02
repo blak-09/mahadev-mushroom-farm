@@ -1,5 +1,6 @@
 import { test } from "node:test";
 import { calculatePay, savePayDraft } from "../lib/payroll";
+import { approvedPayroll } from "../lib/payroll-report";
 import assert from "node:assert/strict";
 import {
   changeWorkforce,
@@ -27,6 +28,16 @@ const day = {
   hours: "7.50",
   overtime: "0.10",
 };
+test("payroll totals include later settlements once and omit drafts and other months",()=>{
+  const values={id:"HR-01",month:"2020-02",basic:"101.75",bonus:"0.10",deductions:"0.15",advance:"1",overtimeRate:"0",paid:"3.20"};
+  const draft=calculatePay({employees:[{...person,id:values.id,basis:"Monthly",type:"Permanent",status:"Active"}],attendance:[]},values);
+  const approved={...draft,approval:{journal:"JV-1",author:"Test",department:"Packing",date:"2020-02-29",method:"1000"},payments:[{journal:"JV-2",amount:"90.25",method:"1010",date:"2020-03-01"}],pending:"7.25"};
+  const table=approvedPayroll("2020-02",[draft,approved,{...approved,values:{...values,month:"2020-03"}}]);
+  assert.equal(table.to,"2020-02-29");
+  assert.equal(table.rows.length,1);
+  assert.deepEqual(table.totals.slice(-3),["100.70","93.45","7.25"]);
+  assert.throws(()=>approvedPayroll("2020-02",[{...approved,pending:"0"}]),/reconcile/);
+});
 function fixture() {
   const rows = new Map<string, any>();
   const settings = {

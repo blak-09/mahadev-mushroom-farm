@@ -33,13 +33,21 @@ export type Table = {
 export function filterData(d: Data, f: Row) {
   const o: Data = {};
   for (const [k, a] of Object.entries(d))
-    o[k] = a.filter(
-      (r) =>
+    o[k] = a.filter((r) => {
+      if (k === "sales" || k === "expenses") {
+        if (f.paymentStatus && (r.state || r.status) !== f.paymentStatus)
+          return false;
+        if (f.paymentMode && r.method !== f.paymentMode) return false;
+        if (k === "expenses" && f.department && r.department !== f.department)
+          return false;
+      }
+      return (
         (!r.date || (r.date >= f.from && r.date <= f.to)) &&
         ["batch", "room", "party", "stage", "item", "vendor", "category"].every(
           (x) => !f[x] || !(x in r) || r[x] === f[x],
-        ),
-    );
+        )
+      );
+    });
   return o;
 }
 export function cashDocuments(d: Data, side: string): Row[] {

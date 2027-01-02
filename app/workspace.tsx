@@ -181,9 +181,20 @@ export function Filters({ detail = false }: { detail?: boolean }) {
           room: raw.rooms.map((r) => r.name),
           stage: c.stage.split(","),
           party: raw.customers.map((r) => r.name),
-          vendor: raw.suppliers.map((r) => r.name),
+          vendor: [
+            ...new Set([
+              ...raw.suppliers.map((r) => r.name),
+              ...raw.expenses.map((r) => r.vendor).filter(Boolean),
+            ]),
+          ],
           item: [
-            ...new Set([...c.item.split(","), ...raw.stock.map((r) => r.item)]),
+            ...new Set(
+              [
+                ...c.item.split(","),
+                ...raw.stock.map((r) => r.item),
+                ...raw.sales.map((r) => r.item),
+              ].filter(Boolean),
+            ),
           ],
         }).map(([x, a]) => (
           <select
@@ -369,7 +380,12 @@ export default function Workspace() {
         );
     }
     goto(k);
-    if (["purchases", "receipts", "payouts"].includes(k)) setF(initial());
+    if (["purchases", "receipts", "payouts"].includes(k))
+      setF(
+        page === "home" || page === "analytics"
+          ? { from: f.from, to: f.to }
+          : initial(),
+      );
     modal("");
     query("");
     if (innerWidth < 900) collapse(true);

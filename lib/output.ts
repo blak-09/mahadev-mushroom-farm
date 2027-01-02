@@ -13,7 +13,7 @@ export function sheetLayout(t: Table): Table {
   if (t.sheetLayout) return t;
   const monthly = t.key === "monthly" || t.key === "monthlyExpenses";
   const expense = t.key === "expenses" && t.from === t.to;
-  const sales = t.key === "sales" && t.from === t.to;
+  const sales = t.key === "sales" && t.from === t.to && t.cols[0] !== "Details";
   if (!monthly && !expense && !sales) return t;
   const period =
     t.from === t.to ? fmt(t.from) : fmt(t.from) + " to " + fmt(t.to);
@@ -148,14 +148,19 @@ export async function pdf(t: Table, c: Row) {
         .font("Helvetica")
         .fontSize(9)
         .text(
-          [c.address, c.contact, fmt(t.from) + " to " + fmt(t.to)]
+          [
+            c.address,
+            c.contact,
+            c.companyEmail,
+            fmt(t.from) + " to " + fmt(t.to),
+          ]
             .filter(Boolean)
             .join("   |   "),
           74,
-          39,
+          Math.max(39, doc.y + 3),
           { width: w - 58 },
         );
-      y = 64;
+      y = Math.max(64, doc.y + 9);
     }
     row([t.title], 0);
     row(t.cols, 1);
@@ -190,9 +195,26 @@ export async function pdf(t: Table, c: Row) {
       .text("Approved by ____________________", w - 145, y + 32);
   }
   const pages = doc.bufferedPageRange().count;
+  const generated =
+    new Date().toLocaleString("en-GB", {
+      timeZone: "Asia/Kolkata",
+      dateStyle: "medium",
+      timeStyle: "short",
+    }) + " IST";
   for (let i = 0; i < pages; i++) {
     doc.switchToPage(i);
-    if (t.sheetLayout) doc.font("Helvetica").fillColor("#435F50");
+    doc
+      .font("Helvetica")
+      .fillColor("#435F50")
+      .fontSize(8)
+      .text(
+        [c.reportFooter, "Generated " + generated]
+          .filter(Boolean)
+          .join("   |   "),
+        24,
+        h + 12,
+        { width: w - 85 },
+      );
     doc.fontSize(8).text("Page " + (i + 1) + " / " + pages, 24, h + 12, {
       width: w,
       align: "right",
@@ -244,9 +266,10 @@ export function excelTable(
       const numeric =
         i > 1 &&
         known(val) &&
-        /Qty|Rate|Amount|Wt\.|Wastage|Amt\.|Total|Received|Paid|Pending|Quantity|Boxes|Balance|Debit|Credit|Advance|Discount|Tax|kg|Rs/.test(
-          t.cols[j],
-        );
+        ((t.key === "payroll" && j >= 3) ||
+          /Qty|Rate|Amount|Wt\.|Wastage|Amt\.|Total|Received|Paid|Pending|Quantity|Boxes|Balance|Debit|Credit|Advance|Discount|Tax|kg|Rs/.test(
+            t.cols[j],
+          ));
       cell.value = numeric ? +val : val;
       if (numeric) cell.numFmt = "#,##0.00#";
       if (

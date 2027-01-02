@@ -85,6 +85,12 @@ export const fields: Row = {
   accounts: "date movement method destination amount notes",
 };
 export const label: Row = {
+  company: "Company name",
+  contact: "Phone / contact",
+  companyEmail: "Company email",
+  defaultTerms: "Default terms for new customers and suppliers",
+  invoicePrefix: "Invoice prefix",
+  reportFooter: "PDF footer",
   bags: "Bags",
   stockGroup: "Stock category",
   unitCost: "Unit cost (INR)",
@@ -155,6 +161,10 @@ export const defaults: Row = {
   company: "MAHADEV MUSHROOM FARM",
   address: "Jamshedpur, Jharkhand",
   contact: "",
+  companyEmail: "",
+  defaultTerms: "",
+  invoicePrefix: "",
+  reportFooter: "",
   item: "Button Mushroom,Oyster Mushroom,Milky Mushroom",
   stage: "1st,2nd,3rd,4th",
   packing: "Peti (15 Kg),Plastic,PB",

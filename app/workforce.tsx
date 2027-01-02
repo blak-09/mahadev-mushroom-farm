@@ -1,6 +1,7 @@
 import { useState, useEffect } from "react";
 import { useFarm } from "./context";
 import { calculatePay, PayDraft } from "../lib/payroll";
+import { approvedPayroll } from "../lib/payroll-report";
 import { fmt, today, money, dec } from "../lib/farm";
 import {
   types,
@@ -135,13 +136,40 @@ function Payroll({
   drafts,
 }: Props & { month: string; drafts: PayDraft[] }) {
   const [id, select] = useState("");
-  const { state } = useFarm();
+  const { state, preview, download } = useFarm();
+  const summary = approvedPayroll(month, drafts);
+  const options = { month, revision: state.revision };
   const choices = data.employees.filter((e) => e.joined.slice(0, 7) <= month);
   const person = choices.find((e) => e.id === id);
   const locked = month + "-01" <= state.period.through;
   return (
     <>
       <h3>Payroll worksheet · {month}</h3>
+      {!id && !!summary.rows.length && (
+        <div className="actions bar">
+          <strong>
+            {summary.rows.length} approved · Net {money(summary.totals[9])} ·
+            Paid {money(summary.totals[10])} · Pending{" "}
+            {money(summary.totals[11])}
+          </strong>
+          <button onClick={() => preview("payroll", options)}>
+            Preview payroll
+          </button>
+          <button
+            onClick={() => download("payroll", { ...options, directPDF: true })}
+          >
+            Payroll PDF
+          </button>
+          <button onClick={() => download("payroll", options)}>
+            Payroll Excel
+          </button>
+          <button
+            onClick={() => download("payroll", { ...options, action: "csv" })}
+          >
+            Payroll CSV
+          </button>
+        </div>
+      )}
       <p>
         Saving a draft leaves the books unchanged. Approval records wages and
         the amount already paid. Check for duplicate salary expenses before

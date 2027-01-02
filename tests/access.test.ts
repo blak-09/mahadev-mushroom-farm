@@ -411,6 +411,23 @@ test("sales draft exports stay private, date-bound and outside published history
   assert.equal((await send("", request)).status, 400);
   assert.deepEqual(writes, ["pdf"]);
 });
+test("payroll exports require administrator, valid month and fresh snapshot; posted profit requires ledger access", async () => {
+  for(const action of ["pdf","excel","csv"]){
+    const request={action,k:"payroll",month:"2026-01",revision:0};
+    for(const actor of [null,viewer,staff]){
+      const {send,writes}=fixture(actor);
+      assert.equal((await send("",request)).status,actor?403:401);
+      assert.deepEqual(writes,[]);
+    }
+    const {send,writes}=fixture(admin);
+    assert.equal((await send("",{...request,revision:1})).status,409);
+    assert.equal((await send("",{...request,month:"2026-13"})).status,400);
+    assert.equal((await send("",request)).status,400);
+    assert.deepEqual(writes,[]);
+  }
+  assert.equal((await fixture(viewer).send("?profitSummary=1&revision=0")).status,403);
+  assert.equal((await fixture(staff).send("?profitSummary=1&revision=2")).status,409);
+});
 test("viewer sees finalized metadata only and can download a finalized spreadsheet", async () => {
   const { send, writes } = fixture(viewer);
   const index = await send();
